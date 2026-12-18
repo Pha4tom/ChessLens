@@ -7,14 +7,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.bhlangonijr.chesslib.Board
@@ -25,7 +29,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // ─────────────────────────────────────────────────────────────
-//  MOCK DATA
+//  MOCK DATA (for sample review when offline)
 // ─────────────────────────────────────────────────────────────
 
 object MockData {
@@ -127,12 +131,14 @@ object MockData {
             cp += if (side == Side.WHITE) delta else -delta
             val evalAfter = if (side == Side.WHITE) (evalBefore - delta) else (evalBefore + delta)
 
+            val isBest = abs(delta) <= 10
             val cls = when {
+                ply <= 6 -> MoveClassification.BOOK
                 ply % 14 == 0 -> MoveClassification.BLUNDER
                 ply % 9 == 0 -> MoveClassification.MISTAKE
                 ply % 5 == 0 -> MoveClassification.INACCURACY
-                ply <= 6 -> MoveClassification.BOOK
-                else -> MoveClassification.BEST
+                isBest -> MoveClassification.BEST
+                else -> MoveClassification.EXCELLENT
             }
             val acc = AccuracyCalculator.perMove(evalBefore, evalAfter)
             val loss = WinProbability.loss(evalBefore, evalAfter)
@@ -154,7 +160,7 @@ object MockData {
                     cpLoss = abs(delta),
                     winProbLoss = loss,
                     accuracy = acc,
-                    isBestMove = cls == MoveClassification.BEST
+                    isBestMove = isBest
                 )
             )
         }
@@ -193,7 +199,47 @@ object MockData {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  HOME SCREEN
+//  BRAND LOGO ROW
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun BrandLogo(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(ChessLensTheme.Gold.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = ChessLensIcons.Knight,
+                contentDescription = null,
+                tint = ChessLensTheme.Gold,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "ChessLens ",
+            color = ChessLensTheme.TextPrimary,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 16.sp
+        )
+        Text(
+            text = "Coach",
+            color = ChessLensTheme.Gold,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 16.sp
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  HOME SCREEN (DailyChessCoach style, ChessLens brand)
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -205,10 +251,16 @@ fun HomeScreen(
     onPgnSubmit: (String) -> Unit,
     onOpenSampleReview: () -> Unit,
     onFetchGames: () -> Unit = {},
+    onOpenInsights: () -> Unit = {},
     isLoading: Boolean = false,
     statusMessage: String? = null
 ) {
     var pgnInput by remember { mutableStateOf("") }
+    var selectedTab by remember { mutableStateOf(selectedPlatform) }
+
+    LaunchedEffect(selectedPlatform) {
+        selectedTab = selectedPlatform
+    }
 
     Column(
         modifier = Modifier
@@ -217,235 +269,538 @@ fun HomeScreen(
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
+        // Top brand bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            BrandLogo()
+            Surface(
+                color = ChessLensTheme.Gold,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.clickable { onOpenInsights() }
+            ) {
+                Text(
+                    text = "Coach Plan",
+                    color = Color.Black,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // Big hero title matching DailyChessCoach layout, branded
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "CHESSLENS ",
+                color = ChessLensTheme.TextPrimary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.sp
+            )
+            Text(
+                text = "GAME REVIEW",
+                color = ChessLensTheme.Gold,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.sp
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "ChessLens",
-            color = ChessLensTheme.Purple,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.ExtraBold
-        )
-        Text(
-            text = "Offline Game Review & Daily Coach",
+            text = "See your brilliant moves and your blunders.",
             color = ChessLensTheme.TextSecondary,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center
         )
 
         Spacer(Modifier.height(20.dp))
 
+        // Main card with tabs + input + big yellow button
         Surface(
             color = ChessLensTheme.Surface,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             border = BorderStroke(1.dp, ChessLensTheme.Outline),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Player Account",
-                    color = ChessLensTheme.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = onUsernameChange,
-                    label = { Text("Chess.com / Lichess Username") },
-                    placeholder = {
-                        Text(
-                            text = "Type username…",
-                            color = ChessLensTheme.TextSecondary.copy(alpha = 0.55f)
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ChessLensTheme.Purple,
-                        unfocusedBorderColor = ChessLensTheme.Outline,
-                        focusedTextColor = ChessLensTheme.TextPrimary,
-                        unfocusedTextColor = ChessLensTheme.TextPrimary,
-                        focusedLabelColor = ChessLensTheme.Purple,
-                        unfocusedLabelColor = ChessLensTheme.TextSecondary
-                    )
-                )
-
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                // Segmented tabs: Chess.com | Lichess | PGN
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ChessLensTheme.SurfaceVariant)
+                        .padding(4.dp)
+                ) {
                     Platform.entries.forEach { platform ->
-                        val selected = platform == selectedPlatform
-                        Surface(
-                            color = if (selected) ChessLensTheme.Purple
-                            else ChessLensTheme.SurfaceVariant,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.clickable { onPlatformSelect(platform) }
+                        val active = platform == selectedTab
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (active) ChessLensTheme.Surface else Color.Transparent
+                                )
+                                .clickable {
+                                    selectedTab = platform
+                                    onPlatformSelect(platform)
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = platform.label,
-                                color = if (selected) Color.White
+                                color = if (active) ChessLensTheme.TextPrimary
                                 else ChessLensTheme.TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp
                             )
                         }
                     }
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = onFetchGames,
-                    enabled = !isLoading && selectedPlatform != Platform.MANUAL,
-                    colors = ButtonDefaults.buttonColors(containerColor = ChessLensTheme.Purple),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isLoading) "Fetching…" else "Fetch Last 30 Games",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
+
+                if (selectedTab == Platform.MANUAL) {
+                    OutlinedTextField(
+                        value = pgnInput,
+                        onValueChange = { pgnInput = it },
+                        placeholder = {
+                            Text("Paste PGN here (1. e4 e5 2. Nf3 ...)")
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ChessLensTheme.Gold,
+                            unfocusedBorderColor = ChessLensTheme.Outline,
+                            focusedTextColor = ChessLensTheme.TextPrimary,
+                            unfocusedTextColor = ChessLensTheme.TextPrimary
+                        )
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = onUsernameChange,
+                        placeholder = {
+                            Text(
+                                text = "Enter ${selectedTab.label} username",
+                                color = ChessLensTheme.TextSecondary.copy(alpha = 0.7f)
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ChessLensTheme.Gold,
+                            unfocusedBorderColor = ChessLensTheme.Outline,
+                            focusedTextColor = ChessLensTheme.TextPrimary,
+                            unfocusedTextColor = ChessLensTheme.TextPrimary
+                        )
                     )
                 }
 
-                if (!statusMessage.isNullOrBlank()) {
-                    Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
+
+                // Big yellow button
+                Button(
+                    onClick = {
+                        if (selectedTab == Platform.MANUAL) {
+                            if (pgnInput.isNotBlank()) onPgnSubmit(pgnInput)
+                        } else {
+                            onFetchGames()
+                        }
+                    },
+                    enabled = !isLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ChessLensTheme.Gold,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
                     Text(
-                        text = statusMessage,
-                        color = ChessLensTheme.TextSecondary,
-                        fontSize = 12.sp
+                        text = when {
+                            isLoading -> "Loading…"
+                            selectedTab == Platform.MANUAL -> "Review my PGN"
+                            else -> "Review my games"
+                        },
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp
                     )
                 }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = statusMessage?.takeIf { it.isNotBlank() }
+                        ?: "Offline Stockfish engine on your device. No account needed.",
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center
+                )
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
+        // Get a plan from your games card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.dp, ChessLensTheme.Outline),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenInsights() }
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Paste Raw PGN",
-                    color = ChessLensTheme.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = pgnInput,
-                    onValueChange = { pgnInput = it },
-                    placeholder = { Text("1. e4 e5 2. Nf3 Nc6 ...") },
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(110.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ChessLensTheme.Purple,
-                        unfocusedBorderColor = ChessLensTheme.Outline,
-                        focusedTextColor = ChessLensTheme.TextPrimary,
-                        unfocusedTextColor = ChessLensTheme.TextPrimary
-                    )
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { if (pgnInput.isNotBlank()) onPgnSubmit(pgnInput) },
-                    colors = ButtonDefaults.buttonColors(containerColor = ChessLensTheme.Purple),
-                    modifier = Modifier.fillMaxWidth()
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(ChessLensTheme.Gold.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Load PGN into Review", color = Color.White, fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = ChessLensIcons.Knight,
+                        contentDescription = null,
+                        tint = ChessLensTheme.Gold,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Get a plan from your games",
+                        color = ChessLensTheme.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "What costs you the most, and how to fix it.",
+                        color = ChessLensTheme.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Text(
+                    text = "→",
+                    color = ChessLensTheme.Gold,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
-        Button(
+        // Sample review quick button
+        OutlinedButton(
             onClick = onOpenSampleReview,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ChessLensTheme.Gold,
-                contentColor = Color.Black
-            ),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, ChessLensTheme.Outline),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Open Sample Game Review", fontWeight = FontWeight.Bold)
+            Text(
+                text = "Open Sample Game Review",
+                color = ChessLensTheme.TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
         }
+
+        Spacer(Modifier.height(20.dp))
+
+        // Feature / brand info section (replacing "Is the game review really free?")
+        Text(
+            text = "About ChessLens Review",
+            color = ChessLensTheme.TextPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Stockfish runs locally on your tablet and checks every move of the game, usually in seconds.",
+            color = ChessLensTheme.TextSecondary,
+            fontSize = 13.sp,
+            lineHeight = 19.sp
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "What you get",
+            color = ChessLensTheme.TextPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Your accuracy, every move graded from Brilliant to Blunder, the best move in each position, and your recurring mistakes to replay on the board.",
+            color = ChessLensTheme.TextSecondary,
+            fontSize = 13.sp,
+            lineHeight = 19.sp
+        )
     }
 }
 
 // ─────────────────────────────────────────────────────────────
-//  GAMES LIST SCREEN
+//  GAMES LIST SCREEN (DailyChessCoach style)
 // ─────────────────────────────────────────────────────────────
 
 @Composable
 fun GamesListScreen(
     games: List<ChessGame>,
-    onSelectGame: (ChessGame) -> Unit
+    playerName: String,
+    onSelectGame: (ChessGame) -> Unit,
+    onRefresh: () -> Unit
 ) {
-    Column(
+    var filter by remember { mutableStateOf("All") }
+    val filters = listOf("All", "Bullet", "Blitz", "Rapid")
+
+    val filtered = remember(games, filter) {
+        when (filter) {
+            "Bullet" -> games.filter { it.timeControl.startsWith("60") || it.timeControl.startsWith("120") || it.timeControl.startsWith("180") }
+            "Blitz" -> games.filter { it.timeControl.startsWith("300") || it.timeControl.startsWith("180") }
+            "Rapid" -> games.filter { it.timeControl.startsWith("600") || it.timeControl.startsWith("900") }
+            else -> games
+        }
+    }
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(ChessLensTheme.Background)
-            .padding(16.dp)
+            .padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "Recent Games",
-            color = ChessLensTheme.TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(Modifier.height(12.dp))
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(games, key = { it.id }) { game ->
-                Surface(
-                    color = ChessLensTheme.Surface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ChessLensTheme.Outline),
+        item {
+            Spacer(Modifier.height(10.dp))
+            // Player header card
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectGame(game) }
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ChessLensTheme.SurfaceVariant),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${game.white} (${game.whiteRating ?: "?"}) vs ${game.black} (${game.blackRating ?: "?"})",
-                                color = ChessLensTheme.TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
+                    Text(
+                        text = playerName.take(1).uppercase().ifBlank { "P" },
+                        color = ChessLensTheme.TextPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 20.sp
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = playerName.ifBlank { "Player" },
+                        color = ChessLensTheme.TextPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp
+                    )
+                    val avgRating = games.mapNotNull { it.whiteRating }.average().takeIf { !it.isNaN() }?.roundToInt()
+                    Text(
+                        text = "Chess.com • ${avgRating ?: "—"}",
+                        color = ChessLensTheme.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Surface(
+                    color = ChessLensTheme.SurfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.clickable { onRefresh() }
+                ) {
+                    Text(
+                        text = "Refresh",
+                        color = ChessLensTheme.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+
+        // W/L/D history strip
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                games.take(16).forEach { g ->
+                    val color = when (g.result) {
+                        GameResult.WHITE_WIN -> ChessLensTheme.WhiteWin
+                        GameResult.BLACK_WIN -> ChessLensTheme.BlackWin
+                        else -> ChessLensTheme.Draw
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(color)
+                    )
+                }
+            }
+        }
+
+        // Filter chips
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ChessLensTheme.Surface)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                filters.forEach { f ->
+                    val active = f == filter
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(
+                                if (active) ChessLensTheme.SurfaceVariant else Color.Transparent
                             )
-                            Text(
-                                text = game.platform.label,
-                                color = ChessLensTheme.Purple,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${game.result.readable()} • ${game.timeControl}",
-                                color = ChessLensTheme.TextSecondary,
-                                fontSize = 12.sp
-                            )
-                            Text(
-                                text = game.date,
-                                color = ChessLensTheme.TextSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
+                            .clickable { filter = f }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = f,
+                            color = if (active) ChessLensTheme.TextPrimary
+                            else ChessLensTheme.TextSecondary,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 12.sp
+                        )
                     }
                 }
+            }
+        }
+
+        // Game list grouped by date
+        val grouped = filtered.groupBy { it.date.ifBlank { "Recent" } }
+        grouped.forEach { (dateLabel, dateGames) ->
+            item {
+                Text(
+                    text = formatDateHeader(dateLabel),
+                    color = ChessLensTheme.TextSecondary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                )
+            }
+            items(dateGames, key = { it.id }) { game ->
+                GameRowCard(game = game, onClick = { onSelectGame(game) })
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+private fun formatDateHeader(raw: String): String {
+    return when {
+        raw.contains("2026.12.17") || raw.contains("2026-12-17") -> "Today"
+        raw.contains("2026.12.16") || raw.contains("2026-12-16") -> "Yesterday"
+        else -> raw
+    }
+}
+
+@Composable
+private fun GameRowCard(
+    game: ChessGame,
+    onClick: () -> Unit
+) {
+    val isWin = game.result == GameResult.WHITE_WIN || game.result == GameResult.BLACK_WIN
+    val badgeColor = when (game.result) {
+        GameResult.WHITE_WIN, GameResult.BLACK_WIN -> ChessLensTheme.WhiteWin
+        GameResult.DRAW -> ChessLensTheme.Draw
+        else -> ChessLensTheme.Draw
+    }
+    val badgeLetter = when (game.result) {
+        GameResult.WHITE_WIN -> "W"
+        GameResult.BLACK_WIN -> "L"
+        GameResult.DRAW -> "D"
+        else -> "?"
+    }
+
+    Surface(
+        color = ChessLensTheme.Surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, ChessLensTheme.Outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badgeLetter,
+                    color = Color.Black,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 14.sp
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (game.white.isNotBlank()) "${game.white} vs ${game.black}" else "Imported Game",
+                    color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${game.timeControl.ifBlank { "Rapid" }} • ${game.platform.label}",
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                color = ChessLensTheme.Gold,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    text = "Review",
+                    color = Color.Black,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
             }
         }
     }
 }
 
 // ─────────────────────────────────────────────────────────────
-//  REVIEW SCREEN (with Stockfish analysis trigger + progress)
+//  REVIEW SCREEN (DailyChessCoach report + Chess.com board review)
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -457,10 +812,13 @@ fun ReviewScreen(
     isAnalyzing: Boolean = false,
     analysisStatus: String? = null,
     analysisProgress: Float = 0f,
-    onRunStockfish: (Int) -> Unit = {}
+    onRunStockfish: (Int) -> Unit = {},
+    onCancelStockfish: () -> Unit = {}
 ) {
     var currentPly by remember { mutableStateOf(0) }
     var selectedDepth by remember { mutableStateOf(12) }
+    var boardFlipped by remember { mutableStateOf(false) }
+    var showBoardSection by remember { mutableStateOf(true) }
 
     val activeAnalysis = if (currentPly > 0 && currentPly <= analyses.size) {
         analyses[currentPly - 1]
@@ -470,6 +828,16 @@ fun ReviewScreen(
         ?: analyses.firstOrNull()?.fenBefore
         ?: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
+    val errorMarkers = remember(analyses) {
+        analyses.mapNotNull { m ->
+            when (m.classification) {
+                MoveClassification.BLUNDER, MoveClassification.MISS -> m.ply to m.classification.color
+                MoveClassification.MISTAKE -> m.ply to m.classification.color
+                else -> null
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -477,24 +845,68 @@ fun ReviewScreen(
             .verticalScroll(rememberScrollState())
             .padding(14.dp)
     ) {
-        Text(
-            text = "${game.white} vs ${game.black}",
-            color = ChessLensTheme.TextPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "${game.result.readable()} • ${game.date} • ${game.platform.label}",
-            color = ChessLensTheme.TextSecondary,
-            fontSize = 12.sp
-        )
+        // Top bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            BrandLogo()
+            Text(
+                text = "${game.white.take(12)} vs ${game.black.take(12)}",
+                color = ChessLensTheme.TextSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End
+            )
+        }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
-        // Stockfish analysis bar
+        // Main report card (matches DailyChessCoach screenshot)
         Surface(
             color = ChessLensTheme.Surface,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, ChessLensTheme.Outline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                // Eval graph at top
+                EvalGraph(
+                    points = whiteReport.evalGraph,
+                    errorMarkers = errorMarkers
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                // Accuracy boxes + center label
+                AccuracyReportHeader(
+                    whiteName = whiteReport.playerName,
+                    whiteAccuracy = whiteReport.accuracy,
+                    whiteAcpl = whiteReport.acpl,
+                    blackName = blackReport.playerName,
+                    blackAccuracy = blackReport.accuracy,
+                    blackAcpl = blackReport.acpl
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                // Classification breakdown table
+                ClassificationBreakdownTable(
+                    whiteCounts = whiteReport.classificationCounts,
+                    blackCounts = blackReport.classificationCounts
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Big yellow Start Review / Analyze button + depth selector
+        Surface(
+            color = ChessLensTheme.Surface,
+            shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.dp, ChessLensTheme.Outline),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -505,10 +917,10 @@ fun ReviewScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Local Stockfish",
-                        color = ChessLensTheme.TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
+                        text = "Stockfish Depth",
+                        color = ChessLensTheme.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(12, 16, 18).forEach { d ->
@@ -533,18 +945,40 @@ fun ReviewScreen(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { onRunStockfish(selectedDepth) },
-                    enabled = !isAnalyzing,
-                    colors = ButtonDefaults.buttonColors(containerColor = ChessLensTheme.Purple),
-                    modifier = Modifier.fillMaxWidth()
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = if (isAnalyzing) "Analyzing…" else "Analyze Game with Stockfish (Depth $selectedDepth)",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Button(
+                        onClick = { onRunStockfish(selectedDepth) },
+                        enabled = !isAnalyzing,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ChessLensTheme.Gold,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text(
+                            text = if (isAnalyzing) "Analyzing…" else "Start review",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
+                    }
+                    if (isAnalyzing) {
+                        OutlinedButton(
+                            onClick = onCancelStockfish,
+                            border = BorderStroke(1.dp, ChessLensTheme.Gold),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text("Stop", color = ChessLensTheme.Gold, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
 
                 if (isAnalyzing || !analysisStatus.isNullOrBlank()) {
@@ -567,124 +1001,187 @@ fun ReviewScreen(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
 
-        ChessBoard(
-            fen = currentFen,
-            lastMoveUci = activeAnalysis?.uci
-        )
-
-        Spacer(Modifier.height(10.dp))
-
+        // Board + move navigation section
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = { if (currentPly > 0) currentPly = 0 }) {
-                Text("⏮", color = ChessLensTheme.TextPrimary)
-            }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { if (currentPly > 0) currentPly-- }) {
-                Text("◀ Prev", color = ChessLensTheme.TextPrimary)
-            }
-            Spacer(Modifier.width(8.dp))
             Text(
-                text = if (currentPly == 0) "Start" else "Move $currentPly/${analyses.size}",
+                text = "Board Review",
+                color = ChessLensTheme.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+            Text(
+                text = if (showBoardSection) "Hide ▲" else "Show ▼",
                 color = ChessLensTheme.Gold,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp
+                fontSize = 12.sp,
+                modifier = Modifier.clickable { showBoardSection = !showBoardSection }
             )
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { if (currentPly < analyses.size) currentPly++ }) {
-                Text("Next ▶", color = ChessLensTheme.TextPrimary)
-            }
         }
 
-        Spacer(Modifier.height(14.dp))
+        if (showBoardSection) {
+            Spacer(Modifier.height(8.dp))
 
-        AccuracyCard(
-            whiteName = whiteReport.playerName,
-            whiteAccuracy = whiteReport.accuracy,
-            whiteAcpl = whiteReport.acpl,
-            blackName = blackReport.playerName,
-            blackAccuracy = blackReport.accuracy,
-            blackAcpl = blackReport.acpl
-        )
+            ChessBoard(
+                fen = currentFen,
+                lastMoveUci = activeAnalysis?.uci,
+                flipped = boardFlipped
+            )
 
-        Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
 
-        EvalGraph(points = whiteReport.evalGraph)
-
-        Spacer(Modifier.height(14.dp))
-
-        Text(
-            text = "Move by Move",
-            color = ChessLensTheme.TextPrimary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp
-        )
-        Spacer(Modifier.height(8.dp))
-
-        analyses.forEachIndexed { idx, move ->
-            val ply = idx + 1
-            val selected = ply == currentPly
-            Surface(
-                color = if (selected) ChessLensTheme.SurfaceVariant else ChessLensTheme.Surface,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) ChessLensTheme.Purple else ChessLensTheme.Outline
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 3.dp)
-                    .clickable { currentPly = ply }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                OutlinedButton(
+                    onClick = { currentPly = 0 },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "${move.moveNumber}${if (move.ply % 2 == 1) "." else "..."} ${move.san}",
-                            color = ChessLensTheme.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        MoveBadge(classification = move.classification)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        val evalStr = Formatters.eval(move.evalAfterCp, move.mateInAfter)
-                        Text(
-                            text = evalStr,
-                            color = if ((move.evalAfterCp ?: 0) >= 0) ChessLensTheme.Gold
-                            else ChessLensTheme.Purple,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (!move.isBestMove && !move.bestMoveUci.isNullOrBlank()) {
+                    Text("⏮", color = ChessLensTheme.TextPrimary)
+                }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(
+                    onClick = { if (currentPly > 0) currentPly-- },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("◀ Prev", color = ChessLensTheme.TextPrimary, fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (currentPly == 0) "Start" else "${currentPly}/${analyses.size}",
+                    color = ChessLensTheme.Gold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { if (currentPly < analyses.size) currentPly++ },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("Next ▶", color = ChessLensTheme.TextPrimary, fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(
+                    onClick = { boardFlipped = !boardFlipped },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("⟲", color = ChessLensTheme.TextSecondary)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Move list
+            Text(
+                text = "Move by Move",
+                color = ChessLensTheme.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
+            Spacer(Modifier.height(6.dp))
+
+            analyses.forEachIndexed { idx, move ->
+                val ply = idx + 1
+                val selected = ply == currentPly
+                Surface(
+                    color = if (selected) ChessLensTheme.SurfaceVariant else ChessLensTheme.Surface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) ChessLensTheme.Gold else ChessLensTheme.Outline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clickable { currentPly = ply }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Best: ${move.bestMoveUci}",
-                                color = ChessLensTheme.TextSecondary,
-                                fontSize = 10.sp
+                                text = "${move.moveNumber}${if (move.ply % 2 == 1) "." else "..."} ${move.san}",
+                                color = ChessLensTheme.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
                             )
+                            Spacer(Modifier.width(8.dp))
+                            MoveBadge(classification = move.classification)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            val whiteEval = if (move.ply % 2 == 1) {
+                                move.evalAfterCp
+                            } else {
+                                move.evalAfterCp?.let { -it }
+                            }
+                            val whiteMate = if (move.ply % 2 == 1) {
+                                move.mateInAfter
+                            } else {
+                                move.mateInAfter?.let { -it }
+                            }
+                            Text(
+                                text = Formatters.eval(whiteEval, whiteMate),
+                                color = if ((whiteEval ?: 0) >= 0) ChessLensTheme.Gold
+                                else ChessLensTheme.Purple,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (!move.isBestMove && !move.bestMoveUci.isNullOrBlank()) {
+                                Text(
+                                    text = "Best: ${move.bestMoveUci}",
+                                    color = ChessLensTheme.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
 
 // ─────────────────────────────────────────────────────────────
-//  INSIGHTS SCREEN
+//  INSIGHTS SCREEN ("Your plan to 2400 is ready." style)
 // ─────────────────────────────────────────────────────────────
 
+data class InsightsSummary(
+    val currentRating: Int = 1099,
+    val biggestLeakTitle: String = "Finishing won games",
+    val biggestLeakSubtitle: String = "You had a winning position in 17 games and won 13 of them.",
+    val reportRows: List<Pair<String, Float>> = listOf(
+        "Keeping your pieces safe" to 0.65f,
+        "Spotting their threats" to 0.55f,
+        "Punishing their mistakes" to 0.72f,
+        "The first ten moves" to 0.78f,
+        "Winning won games" to 0.48f,
+        "The clock" to 0.60f
+    ),
+    val dailyPlan: List<String> = listOf(
+        "1. 15 min Tactics: Knight forks & pins",
+        "2. Review 2 Blitz games from this week",
+        "3. 10 min Endgame: Lucena & Philidor positions",
+        "4. Play 1 slow 15+10 game focusing on conversion"
+    ),
+    val mistakeCount: Int = 6
+)
+
 @Composable
-fun InsightsScreen() {
+fun InsightsScreen(
+    summary: InsightsSummary,
+    onBackHome: () -> Unit = {}
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -692,20 +1189,84 @@ fun InsightsScreen() {
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        Text(
-            text = "Your Plan to 2400",
-            color = ChessLensTheme.Gold,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.ExtraBold
-        )
-        Text(
-            text = "Aggregated from your last 20 games",
-            color = ChessLensTheme.TextSecondary,
-            fontSize = 13.sp
-        )
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            BrandLogo()
+            Text(
+                text = "Refresh",
+                color = ChessLensTheme.TextSecondary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                modifier = Modifier.clickable { onBackHome() }
+            )
+        }
 
         Spacer(Modifier.height(16.dp))
 
+        // 4 yellow progress segments
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            repeat(4) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(ChessLensTheme.Gold)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        // Banner "Your plan to 2400 is ready."
+        Surface(
+            color = Color(0xFFF5EFE0),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(ChessLensTheme.Gold),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = ChessLensIcons.Knight,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "Your plan to 2400 is ready.",
+                    color = Color.Black,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Rating curve card
+        RatingProgressCard(currentRating = summary.currentRating, targetRating = 2400)
+
+        Spacer(Modifier.height(14.dp))
+
+        // What costs you the most
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -714,69 +1275,106 @@ fun InsightsScreen() {
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "Projected Rating",
+                    text = "What costs you the most",
                     color = ChessLensTheme.TextSecondary,
-                    fontSize = 12.sp
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
                 )
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    AnimatedNumberText(
-                        target = 1840f,
-                        format = { "${it.roundToInt()}" },
-                        color = ChessLensTheme.TextPrimary,
-                        fontSize = 32
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "→ 2400 (+560)",
-                        color = ChessLensTheme.Purple,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
+                Text(
+                    text = summary.biggestLeakTitle,
+                    color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 22.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = summary.biggestLeakSubtitle,
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Your report (From your last 20 games)
+        Surface(
+            color = ChessLensTheme.Surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ChessLensTheme.Outline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Your report",
+                            color = ChessLensTheme.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = "From your last 20 games",
+                            color = ChessLensTheme.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text("🔒", fontSize = 14.sp)
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                summary.reportRows.forEach { (label, score) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = label,
+                            color = ChessLensTheme.TextPrimary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1.1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ChessLensTheme.SurfaceVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(score.coerceIn(0.1f, 1f))
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(ChessLensTheme.Gold.copy(alpha = 0.85f))
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
-        Text(
-            text = "Recurring Weaknesses",
-            color = ChessLensTheme.TextPrimary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp
-        )
-        Spacer(Modifier.height(8.dp))
-
-        val weaknesses = listOf(
-            Weakness(
-                category = "Winning Positions",
-                description = "You had a winning position in 17 games and won 13. Convert advantages more cleanly.",
-                frequency = 17,
-                averageCpLoss = 68.4
-            ),
-            Weakness(
-                category = "Tactics",
-                description = "Missed opponent knight forks in 5 games.",
-                frequency = 5,
-                averageCpLoss = 95.0
-            ),
-            Weakness(
-                category = "Endgames",
-                description = "Rook endgame accuracy dropped below 72% after move 35.",
-                frequency = 8,
-                averageCpLoss = 54.2
-            )
-        )
-
-        weaknesses.forEach { w ->
+        // Daily plan & Your mistakes side by side
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Surface(
                 color = ChessLensTheme.Surface,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, ChessLensTheme.Outline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
+                modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
@@ -784,45 +1382,77 @@ fun InsightsScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = w.category,
-                            color = ChessLensTheme.Purple,
+                            text = "Daily plan",
+                            color = ChessLensTheme.TextPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
-                        Text(
-                            text = "${w.frequency} games",
-                            color = ChessLensTheme.Gold,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Text("🔒", fontSize = 12.sp)
                     }
-                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = w.description,
+                        text = "Built from your games",
                         color = ChessLensTheme.TextSecondary,
-                        fontSize = 13.sp
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    summary.dailyPlan.take(2).forEach { task ->
+                        Text(
+                            text = "• $task",
+                            color = ChessLensTheme.TextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+            }
+
+            Surface(
+                color = ChessLensTheme.Surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ChessLensTheme.Outline),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Your mistakes",
+                            color = ChessLensTheme.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text("🔒", fontSize = 12.sp)
+                    }
+                    Text(
+                        text = "To fix on the board",
+                        color = ChessLensTheme.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = summary.mistakeCount.toString(),
+                        color = ChessLensTheme.Gold,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 34.sp
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
 
+        // Full Daily Plan list
         Text(
-            text = "Daily Training Plan",
+            text = "Daily training tasks",
             color = ChessLensTheme.TextPrimary,
             fontWeight = FontWeight.Bold,
-            fontSize = 16.sp
+            fontSize = 15.sp
         )
-        Spacer(Modifier.height(8.dp))
-
-        val tasks = listOf(
-            "1. 15 min Tactics: Knight forks & pins",
-            "2. Review 2 Blitz games from this week",
-            "3. 10 min Endgame: Lucena & Philidor positions",
-            "4. Play 1 slow 15+10 game focusing on conversion"
-        )
-        tasks.forEach { task ->
+        Spacer(Modifier.height(6.dp))
+        summary.dailyPlan.forEach { task ->
             Surface(
                 color = ChessLensTheme.Surface,
                 shape = RoundedCornerShape(12.dp),
@@ -839,5 +1469,7 @@ fun InsightsScreen() {
                 )
             }
         }
+
+        Spacer(Modifier.height(24.dp))
     }
 }

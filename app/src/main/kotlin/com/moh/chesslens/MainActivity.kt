@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,9 +27,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val darkColors = darkColorScheme(
-                primary = ChessLensTheme.Purple,
-                onPrimary = Color.White,
-                secondary = ChessLensTheme.Gold,
+                primary = ChessLensTheme.Gold,
+                onPrimary = Color.Black,
+                secondary = ChessLensTheme.Purple,
                 background = ChessLensTheme.Background,
                 surface = ChessLensTheme.Surface,
                 onBackground = ChessLensTheme.TextPrimary,
@@ -82,6 +83,69 @@ private fun ChessLensApp() {
     var analysisStatus by remember { mutableStateOf<String?>(null) }
     var analysisProgress by remember { mutableStateOf(0f) }
 
+    var insightsSummary by remember { mutableStateOf(InsightsSummary()) }
+
+    fun recomputeInsights() {
+        val analyzed = analyses
+        if (analyzed.isEmpty()) return
+        val mistakes = analyzed.count {
+            it.classification in MoveClassification.suboptimal
+        }
+        val blunders = analyzed.count {
+            it.classification == MoveClassification.BLUNDER ||
+                    it.classification == MoveClassification.MISS
+        }
+        val avgLoss: Double = AccuracyCalculator.acpl(analyzed)
+
+        val leakTitle: String
+        val leakSubtitle: String
+        when {
+            blunders >= 2 -> {
+                leakTitle = "Avoiding tactical blunders"
+                leakSubtitle =
+                    "You had $blunders tactical drops in this review (${Formatters.acpl(avgLoss)} ACPL). Slow down on forcing lines."
+            }
+            mistakes >= 3 -> {
+                leakTitle = "Finishing won games"
+                leakSubtitle =
+                    "You had a winning advantage in multiple positions and let $mistakes mistakes slip. Convert advantages cleanly."
+            }
+            else -> {
+                leakTitle = "Keeping your pieces safe"
+                leakSubtitle =
+                    "Solid accuracy (${Formatters.acpl(avgLoss)} ACPL). Focus on spotting opponent threats earlier."
+            }
+        }
+
+        val safeScore = (1.0 - (avgLoss / 200.0)).toFloat().coerceIn(0.25f, 0.95f)
+        val threatScore = (1f - (blunders * 0.12f)).coerceIn(0.25f, 0.92f)
+        val punishScore = (0.55f + (analyzed.count {
+            it.classification == MoveClassification.BEST
+        } / 50f)).coerceIn(0.3f, 0.95f)
+        val conversionScore = (1f - (mistakes * 0.08f)).coerceIn(0.3f, 0.9f)
+
+        insightsSummary = InsightsSummary(
+            currentRating = selectedGame.whiteRating ?: 1099,
+            biggestLeakTitle = leakTitle,
+            biggestLeakSubtitle = leakSubtitle,
+            reportRows = listOf(
+                "Keeping your pieces safe" to safeScore,
+                "Spotting their threats" to threatScore,
+                "Punishing their mistakes" to punishScore,
+                "The first ten moves" to 0.78f,
+                "Winning won games" to conversionScore,
+                "The clock" to 0.62f
+            ),
+            dailyPlan = listOf(
+                "1. 15 min Tactics: punish loose pieces",
+                "2. Replay ${selectedGame.white} vs ${selectedGame.black} critical moves",
+                "3. 10 min Endgame: conversion practice",
+                "4. Play 1 slow 15+10 game focusing on checks/captures/threats"
+            ),
+            mistakeCount = mistakes
+        )
+    }
+
     fun applyAnalyses(game: ChessGame, list: List<MoveAnalysis>) {
         analyses = list
         val whiteMoves = list.filter { it.ply % 2 == 1 }
@@ -109,9 +173,14 @@ private fun ChessLensApp() {
             evalGraph = EvalGraphUtils.toWhitePerspective(list),
             moveAnalyses = list
         )
+        recomputeInsights()
     }
 
     fun openGameForReview(game: ChessGame) {
+        if (isAnalyzing) {
+            engine.cancelAnalysis()
+            isAnalyzing = false
+        }
         selectedGame = game
         analysisStatus = null
         analysisProgress = 0f
@@ -125,7 +194,6 @@ private fun ChessLensApp() {
         currentTab = BottomTab.REVIEW
     }
 
-    // Load saved profile + games on startup
     LaunchedEffect(Unit) {
         val profile = db.getUserProfile()
         if (profile.username.isNotBlank()) {
@@ -171,6 +239,7 @@ private fun ChessLensApp() {
                     games = fresh
                     selectedGame = fresh.first()
                     statusMessage = "Loaded ${fresh.size} games from ${platform.label}"
+                    currentTab = BottomTab.GAMES
                 } else {
                     statusMessage = "No games found for that username"
                 }
@@ -183,14 +252,21 @@ private fun ChessLensApp() {
     }
 
     fun runStockfishAnalysis(depth: Int) {
-        if (isAnalyzing) return
+        if (isAnalyzing) {
+            engine.cancelAnalysis()
+        }
+        val gameToAnalyze = selectedGame
         scope.launch {
             isAnalyzing = true
             analysisProgress = 0f
-            analysisStatus = "Starting local Stockfish…"
+            analysisStatus = if (depth <= 12) {
+                "Fast pass: depth 12, ~200ms/position…"
+            } else {
+                "Fast pass + deep pass on critical moves (depth $depth)…"
+            }
             try {
                 val results = engine.analyzeGame(
-                    game = selectedGame,
+                    game = gameToAnalyze,
                     depth = depth,
                     onProgress = { prog ->
                         val fraction = if (prog.totalPlies > 0) {
@@ -198,24 +274,29 @@ private fun ChessLensApp() {
                         } else 0f
                         scope.launch(Dispatchers.Main) {
                             analysisProgress = fraction
-                            analysisStatus = "Analyzing move ${prog.currentPly}/${prog.totalPlies} (${prog.latestMoveSan})"
+                            analysisStatus =
+                                "Move ${prog.currentPly}/${prog.totalPlies} • ${prog.latestMoveSan}"
                         }
                     }
                 )
                 if (results.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        db.saveMoveAnalyses(selectedGame.id, results)
-                        db.markGameAnalyzed(selectedGame.id)
+                        db.saveMoveAnalyses(gameToAnalyze.id, results)
+                        db.markGameAnalyzed(gameToAnalyze.id)
                     }
                     withContext(Dispatchers.Main) {
-                        applyAnalyses(selectedGame, results)
+                        applyAnalyses(gameToAnalyze, results)
                         analysisProgress = 1f
-                        analysisStatus = "Done — analyzed ${results.size} plies at depth $depth"
+                        analysisStatus = "Done — analyzed ${results.size} plies (depth $depth)"
                     }
                 } else {
                     withContext(Dispatchers.Main) {
                         analysisStatus = "No moves to analyze"
                     }
+                }
+            } catch (_: CancellationException) {
+                withContext(Dispatchers.Main) {
+                    analysisStatus = "Analysis cancelled"
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -244,14 +325,14 @@ private fun ChessLensApp() {
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = tab.label,
-                                tint = if (currentTab == tab) ChessLensTheme.Purple
+                                tint = if (currentTab == tab) ChessLensTheme.Gold
                                 else ChessLensTheme.TextSecondary
                             )
                         },
                         label = {
                             Text(
                                 text = tab.label,
-                                color = if (currentTab == tab) ChessLensTheme.Purple
+                                color = if (currentTab == tab) ChessLensTheme.Gold
                                 else ChessLensTheme.TextSecondary,
                                 fontSize = 11.sp
                             )
@@ -286,15 +367,18 @@ private fun ChessLensApp() {
                         openGameForReview(MockData.sampleGame)
                     },
                     onFetchGames = { fetchAndSave() },
+                    onOpenInsights = { currentTab = BottomTab.INSIGHTS },
                     isLoading = isLoading,
                     statusMessage = statusMessage
                 )
 
                 BottomTab.GAMES -> GamesListScreen(
                     games = games.ifEmpty { MockData.sampleGames },
+                    playerName = username.ifBlank { "MohChess" },
                     onSelectGame = { game ->
                         openGameForReview(game)
-                    }
+                    },
+                    onRefresh = { fetchAndSave() }
                 )
 
                 BottomTab.REVIEW -> ReviewScreen(
@@ -305,10 +389,17 @@ private fun ChessLensApp() {
                     isAnalyzing = isAnalyzing,
                     analysisStatus = analysisStatus,
                     analysisProgress = analysisProgress,
-                    onRunStockfish = { depth -> runStockfishAnalysis(depth) }
+                    onRunStockfish = { depth -> runStockfishAnalysis(depth) },
+                    onCancelStockfish = {
+                        engine.cancelAnalysis()
+                        isAnalyzing = false
+                    }
                 )
 
-                BottomTab.INSIGHTS -> InsightsScreen()
+                BottomTab.INSIGHTS -> InsightsScreen(
+                    summary = insightsSummary,
+                    onBackHome = { currentTab = BottomTab.HOME }
+                )
             }
         }
     }

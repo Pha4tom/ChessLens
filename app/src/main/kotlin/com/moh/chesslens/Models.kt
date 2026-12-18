@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.Color
 enum class Platform(val label: String) {
     CHESS_COM("Chess.com"),
     LICHESS("Lichess"),
-    MANUAL("Manual PGN")
+    MANUAL("PGN")
 }
 
 enum class GameResult(val pgnResult: String) {
@@ -24,31 +24,32 @@ enum class GameResult(val pgnResult: String) {
     }
 }
 
-/**
- * Move quality labels, ordered from strongest to weakest.
- * Thresholds are defined in [MoveClassifier] and follow the
- * Chess.com Expected‑Points model with Lichess win‑probability
- * fallbacks for inaccuracy / mistake / blunder.
- */
 enum class MoveClassification(
     val label: String,
     val symbol: String,
     val color: Color,
     val sortOrder: Int
 ) {
-    BRILLIANT("Brilliant", "!!", Color(0xFF1B8A5A), 0),
-    GREAT("Great", "!", Color(0xFF2E8B57), 1),
-    BEST("Best", "★", Color(0xFF4CAF50), 2),
-    GOOD("Good", "✓", Color(0xFF8BC34A), 3),
-    BOOK("Book", "📖", Color(0xFF9E9E9E), 4),
-    INACCURACY("Inaccuracy", "?!", Color(0xFFFFC107), 5),
-    MISTAKE("Mistake", "?", Color(0xFFFF9800), 6),
-    BLUNDER("Blunder", "??", Color(0xFFF44336), 7);
+    BRILLIANT("Brilliant", "!!", Color(0xFF1BACA6), 0),
+    GREAT("Great", "!", Color(0xFF5C8BB0), 1),
+    BEST("Best", "★", Color(0xFF81B64C), 2),
+    EXCELLENT("Excellent", "✓", Color(0xFF96BC4B), 3),
+    GOOD("Good", "✓", Color(0xFF97B2A0), 4),
+    BOOK("Book", "📖", Color(0xFFD5A47D), 5),
+    INACCURACY("Inaccuracy", "?!", Color(0xFFF7C631), 6),
+    MISTAKE("Mistake", "?", Color(0xFFE58E26), 7),
+    MISS("Miss", "✕", Color(0xFFFF7769), 8),
+    BLUNDER("Blunder", "??", Color(0xFFFA412D), 9);
 
     companion object {
-        /** All labels that are considered non‑optimal. */
         val suboptimal: List<MoveClassification> =
-            listOf(INACCURACY, MISTAKE, BLUNDER)
+            listOf(INACCURACY, MISTAKE, MISS, BLUNDER)
+
+        /** Ordered list for the Chess.com-style report table */
+        val reportOrder: List<MoveClassification> = listOf(
+            BRILLIANT, GREAT, BEST, EXCELLENT, GOOD, BOOK,
+            INACCURACY, MISTAKE, MISS, BLUNDER
+        )
     }
 }
 
@@ -68,35 +69,29 @@ data class ChessGame(
     val result: GameResult = GameResult.UNKNOWN,
     val timeControl: String = "",
     val date: String = "",
-    val moves: List<String> = emptyList(),       // SAN moves extracted from PGN
-    val analysis: PlayerReport? = null           // populated after review
+    val moves: List<String> = emptyList(),
+    val analysis: PlayerReport? = null
 )
 
 // ─────────────────────────────────────────────────────────────
-//  MOVE‑BY‑MOVE ANALYSIS
+//  MOVE-BY-MOVE ANALYSIS
 // ─────────────────────────────────────────────────────────────
 
 data class MoveAnalysis(
-    val ply: Int,                                // 1‑based, White=1, Black=2 …
+    val ply: Int,
     val moveNumber: Int,
     val san: String,
     val uci: String,
     val fenBefore: String,
     val fenAfter: String,
-
-    // Engine evaluations in centipawns (from the perspective of the
-    // side to move before the move).  mateIn is non‑null when a forced
-    // mate exists;  in that case cp is set to a large sentinel.
     val evalBeforeCp: Int? = null,
     val evalAfterCp: Int? = null,
     val mateInBefore: Int? = null,
     val mateInAfter: Int? = null,
-
     val bestMoveUci: String? = null,
     val bestEvalCp: Int? = null,
     val bestMateIn: Int? = null,
-    val alternativeMoves: List<String> = emptyList(), // MultiPV lines 2‑3
-
+    val alternativeMoves: List<String> = emptyList(),
     val classification: MoveClassification = MoveClassification.GOOD,
     val cpLoss: Int = 0,
     val winProbLoss: Double = 0.0,
@@ -110,10 +105,10 @@ data class MoveAnalysis(
 
 data class PlayerReport(
     val playerName: String,
-    val color: String,                           // "white" or "black"
+    val color: String,
     val rating: Int? = null,
-    val accuracy: Double = 0.0,                  // 0‑100
-    val acpl: Double = 0.0,                      // average centipawn loss
+    val accuracy: Double = 0.0,
+    val acpl: Double = 0.0,
     val moveCount: Int = 0,
     val classificationCounts: Map<MoveClassification, Int> = emptyMap(),
     val evalGraph: List<EvalPoint> = emptyList(),
@@ -122,20 +117,21 @@ data class PlayerReport(
 
 data class EvalPoint(
     val ply: Int,
-    val evalCp: Int,                             // always from White’s perspective
+    val evalCp: Int,
     val mateIn: Int? = null,
-    val winProbWhite: Double = 0.5               // 0.0‑1.0
+    val winProbWhite: Double = 0.5
 )
 
 // ─────────────────────────────────────────────────────────────
-//  TRAINING / INSIGHTS (used later, kept here for completeness)
+//  TRAINING / INSIGHTS
 // ─────────────────────────────────────────────────────────────
 
 data class Weakness(
-    val category: String,                        // e.g. "Tactics", "Endgames"
+    val category: String,
     val description: String,
-    val frequency: Int,                          // how many games it appeared in
-    val averageCpLoss: Double = 0.0
+    val frequency: Int,
+    val averageCpLoss: Double = 0.0,
+    val scorePercent: Float = 0.5f
 )
 
 data class TrainingPlan(

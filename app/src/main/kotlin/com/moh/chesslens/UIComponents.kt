@@ -6,9 +6,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -31,7 +34,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.max
 
 // ─────────────────────────────────────────────────────────────
-//  CUSTOM IMAGE VECTORS (clean Material-style paths)
+//  CUSTOM ICONS
 // ─────────────────────────────────────────────────────────────
 
 object ChessLensIcons {
@@ -132,6 +135,28 @@ object ChessLensIcons {
             }
         }.build()
     }
+
+    val Knight: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Knight", defaultWidth = 24.dp, defaultHeight = 24.dp,
+            viewportWidth = 24f, viewportHeight = 24f
+        ).apply {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(19f, 22f)
+                horizontalLineTo(5f)
+                verticalLineTo(19.5f)
+                curveTo(5f, 17.5f, 6.2f, 16f, 8f, 14.8f)
+                curveTo(7f, 13.5f, 7f, 11.2f, 8.8f, 9.5f)
+                curveTo(9.4f, 6.8f, 11.2f, 4.2f, 14.5f, 2f)
+                lineTo(15.2f, 4.3f)
+                curveTo(14.2f, 5.2f, 13.6f, 6f, 13.3f, 6.8f)
+                curveTo(15.8f, 6.5f, 18f, 7.8f, 18.8f, 10.2f)
+                curveTo(19.5f, 12.2f, 18.6f, 14.2f, 17f, 15.5f)
+                curveTo(18.6f, 16.8f, 19.5f, 18.5f, 19.5f, 20.5f)
+                close()
+            }
+        }.build()
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -149,7 +174,7 @@ fun AnimatedNumberText(
 ) {
     val animated by animateFloatAsState(
         targetValue = target,
-        animationSpec = tween(durationMillis = 900),
+        animationSpec = tween(durationMillis = 800),
         label = "number_anim"
     )
     Text(
@@ -162,14 +187,15 @@ fun AnimatedNumberText(
 }
 
 // ─────────────────────────────────────────────────────────────
-//  EVALUATION GRAPH (+5 to -5 area chart)
+//  EVALUATION GRAPH (Cream top / Dark bottom split)
 // ─────────────────────────────────────────────────────────────
 
 @Composable
 fun EvalGraph(
     points: List<EvalPoint>,
+    errorMarkers: List<Pair<Int, Color>> = emptyList(),
     modifier: Modifier = Modifier,
-    height: Dp = 150.dp
+    height: Dp = 145.dp
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -178,25 +204,6 @@ fun EvalGraph(
         border = BorderStroke(1.dp, ChessLensTheme.Outline)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Evaluation",
-                    color = ChessLensTheme.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp
-                )
-                Text(
-                    text = "+5.0  ─  0.0  ─  -5.0",
-                    color = ChessLensTheme.TextSecondary,
-                    fontSize = 11.sp
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -206,68 +213,80 @@ fun EvalGraph(
                 val h = size.height
                 val midY = h / 2f
 
-                drawLine(
-                    color = ChessLensTheme.Outline,
-                    start = Offset(0f, midY),
-                    end = Offset(w, midY),
-                    strokeWidth = 1.5f
-                )
-                drawLine(
-                    color = ChessLensTheme.Outline.copy(alpha = 0.4f),
-                    start = Offset(0f, h * 0.1f),
-                    end = Offset(w, h * 0.1f),
-                    strokeWidth = 1f
-                )
-                drawLine(
-                    color = ChessLensTheme.Outline.copy(alpha = 0.4f),
-                    start = Offset(0f, h * 0.9f),
-                    end = Offset(w, h * 0.9f),
-                    strokeWidth = 1f
+                drawRoundRect(
+                    color = ChessLensTheme.Background,
+                    topLeft = Offset(0f, 0f),
+                    size = size,
+                    cornerRadius = CornerRadius(10f, 10f)
                 )
 
                 if (points.isEmpty()) return@Canvas
 
                 val maxIndex = max(1, points.size - 1)
-                val mapped = points.mapIndexed { idx, pt ->
+                val coords = points.mapIndexed { idx, pt ->
                     val x = (idx.toFloat() / maxIndex) * w
                     val clamped = EvalGraphUtils.clampForGraph(pt.evalCp) / 500f
-                    val y = midY - (clamped * (h * 0.42f))
-                    Offset(x, y)
+                    val y = midY - (clamped * (h * 0.44f))
+                    Offset(x, y.coerceIn(4f, h - 4f))
                 }
 
-                val fillPath = Path().apply {
+                val whiteArea = Path().apply {
                     moveTo(0f, midY)
-                    mapped.forEach { o -> lineTo(o.x, o.y) }
+                    coords.forEach { o ->
+                        val y = if (o.y <= midY) o.y else midY
+                        lineTo(o.x, y)
+                    }
                     lineTo(w, midY)
                     close()
                 }
                 drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            ChessLensTheme.Purple.copy(alpha = 0.45f),
-                            ChessLensTheme.Purple.copy(alpha = 0.05f),
-                            ChessLensTheme.Gold.copy(alpha = 0.35f)
-                        )
-                    )
+                    path = whiteArea,
+                    color = Color(0xFFE6DAC0)
+                )
+
+                val blackArea = Path().apply {
+                    moveTo(0f, midY)
+                    coords.forEach { o ->
+                        val y = if (o.y >= midY) o.y else midY
+                        lineTo(o.x, y)
+                    }
+                    lineTo(w, midY)
+                    close()
+                }
+                drawPath(
+                    path = blackArea,
+                    color = Color(0xFF261E30)
+                )
+
+                drawLine(
+                    color = ChessLensTheme.Outline,
+                    start = Offset(0f, midY),
+                    end = Offset(w, midY),
+                    strokeWidth = 1.5f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
                 )
 
                 val linePath = Path().apply {
-                    moveTo(mapped.first().x, mapped.first().y)
-                    mapped.drop(1).forEach { o -> lineTo(o.x, o.y) }
+                    moveTo(coords.first().x, coords.first().y)
+                    coords.drop(1).forEach { o -> lineTo(o.x, o.y) }
                 }
                 drawPath(
                     path = linePath,
                     color = ChessLensTheme.Purple,
-                    style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = 2.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
-                mapped.forEachIndexed { i, o ->
-                    drawCircle(
-                        color = if (points[i].evalCp >= 0) ChessLensTheme.Gold else ChessLensTheme.Purple,
-                        radius = 3.5f,
-                        center = o
-                    )
+                val errByPly = errorMarkers.toMap()
+                coords.forEachIndexed { idx, o ->
+                    val ply = points[idx].ply
+                    val errColor = errByPly[ply]
+                    if (errColor != null) {
+                        drawCircle(
+                            color = errColor,
+                            radius = 5f,
+                            center = o
+                        )
+                    }
                 }
             }
         }
@@ -275,11 +294,11 @@ fun EvalGraph(
 }
 
 // ─────────────────────────────────────────────────────────────
-//  ACCURACY CARD
+//  ACCURACY ROW
 // ─────────────────────────────────────────────────────────────
 
 @Composable
-fun AccuracyCard(
+fun AccuracyReportHeader(
     whiteName: String,
     whiteAccuracy: Double,
     whiteAcpl: Double,
@@ -288,84 +307,157 @@ fun AccuracyCard(
     blackAcpl: Double,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = ChessLensTheme.Surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, ChessLensTheme.Outline)
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(horizontalAlignment = Alignment.Start) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = whiteName,
+            Text(
+                text = whiteName,
+                color = ChessLensTheme.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Start
+            )
+            Text(
+                text = blackName,
+                color = ChessLensTheme.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = ChessLensTheme.SurfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AnimatedNumberText(
+                        target = whiteAccuracy.toFloat(),
+                        format = { "%.1f".format(it) },
                         color = ChessLensTheme.TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
+                        fontSize = 26
+                    )
+                    Text(
+                        text = "ACPL ${Formatters.acpl(whiteAcpl)}",
+                        color = ChessLensTheme.TextSecondary,
+                        fontSize = 11.sp
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                AnimatedNumberText(
-                    target = whiteAccuracy.toFloat(),
-                    format = { "%.1f%%".format(it) },
-                    color = ChessLensTheme.Gold,
-                    fontSize = 26
-                )
-                Text(
-                    text = "ACPL ${Formatters.acpl(whiteAcpl)}",
-                    color = ChessLensTheme.TextSecondary,
-                    fontSize = 12.sp
-                )
             }
 
             Text(
-                text = "VS",
+                text = "Accuracy",
                 color = ChessLensTheme.TextSecondary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 10.dp)
             )
 
-            Column(horizontalAlignment = Alignment.End) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = blackName,
+            Surface(
+                color = ChessLensTheme.SurfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AnimatedNumberText(
+                        target = blackAccuracy.toFloat(),
+                        format = { "%.1f".format(it) },
                         color = ChessLensTheme.TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
+                        fontSize = 26
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF2A2A32))
-                            .border(1.dp, ChessLensTheme.TextSecondary, CircleShape)
+                    Text(
+                        text = "ACPL ${Formatters.acpl(blackAcpl)}",
+                        color = ChessLensTheme.TextSecondary,
+                        fontSize = 11.sp
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                AnimatedNumberText(
-                    target = blackAccuracy.toFloat(),
-                    format = { "%.1f%%".format(it) },
-                    color = ChessLensTheme.Purple,
-                    fontSize = 26
-                )
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  CLASSIFICATION BREAKDOWN TABLE
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun ClassificationBreakdownTable(
+    whiteCounts: Map<MoveClassification, Int>,
+    blackCounts: Map<MoveClassification, Int>,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        MoveClassification.reportOrder.forEach { cls ->
+            val wCount = whiteCounts[cls] ?: 0
+            val bCount = blackCounts[cls] ?: 0
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "ACPL ${Formatters.acpl(blackAcpl)}",
-                    color = ChessLensTheme.TextSecondary,
-                    fontSize = 12.sp
+                    text = wCount.toString(),
+                    color = if (wCount > 0) cls.color else ChessLensTheme.TextSecondary.copy(alpha = 0.6f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Row(
+                    modifier = Modifier.weight(1.7f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(cls.color),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cls.symbol,
+                            color = Color.Black,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = cls.label,
+                        color = ChessLensTheme.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Text(
+                    text = bCount.toString(),
+                    color = if (bCount > 0) cls.color else ChessLensTheme.TextSecondary.copy(alpha = 0.6f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -383,14 +475,14 @@ fun MoveBadge(
 ) {
     Surface(
         modifier = modifier,
-        color = classification.color.copy(alpha = 0.18f),
+        color = classification.color.copy(alpha = 0.16f),
         shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, classification.color.copy(alpha = 0.6f))
+        border = BorderStroke(1.dp, classification.color.copy(alpha = 0.55f))
     ) {
         Text(
             text = "${classification.symbol} ${classification.label}",
             color = classification.color,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
@@ -398,7 +490,90 @@ fun MoveBadge(
 }
 
 // ─────────────────────────────────────────────────────────────
-//  INTERACTIVE CHESSBOARD (solid pieces with crisp outlines)
+//  RATING CURVE
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun RatingProgressCard(
+    currentRating: Int,
+    targetRating: Int = 2400,
+    modifier: Modifier = Modifier
+) {
+    val mid1 = currentRating + (targetRating - currentRating) / 3
+    val mid2 = currentRating + (targetRating - currentRating) * 2 / 3
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = ChessLensTheme.Surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, ChessLensTheme.Outline)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(75.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                val path = Path().apply {
+                    moveTo(0f, h * 0.85f)
+                    cubicTo(
+                        w * 0.25f, h * 0.72f,
+                        w * 0.55f, h * 0.45f,
+                        w, h * 0.12f
+                    )
+                }
+                drawPath(
+                    path = path,
+                    color = ChessLensTheme.Gold,
+                    style = Stroke(width = 3.5f, cap = StrokeCap.Round)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = currentRating.toString(),
+                        color = ChessLensTheme.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Text("Today", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
+                }
+                Text(
+                    text = mid1.toString(),
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+                Text(
+                    text = mid2.toString(),
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = targetRating.toString(),
+                        color = ChessLensTheme.Gold,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp
+                    )
+                    Text("Goal", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  INTERACTIVE CHESSBOARD
 // ─────────────────────────────────────────────────────────────
 
 private const val START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
@@ -413,7 +588,7 @@ fun ChessBoard(
     val boardMatrix: Array<Array<Char?>> = remember(fen) { parseFenToBoard(fen) }
     val lightSquare = Color(0xFFEBECD0)
     val darkSquare = Color(0xFF739552)
-    val highlightColor = Color(0xFFFFD700).copy(alpha = 0.55f)
+    val highlightColor = Color(0xFFF7C631).copy(alpha = 0.50f)
 
     val fromSq = lastMoveUci?.take(2)?.lowercase()
     val toSq = lastMoveUci?.drop(2)?.take(2)?.lowercase()
@@ -423,7 +598,7 @@ fun ChessBoard(
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(12.dp))
-            .border(2.dp, ChessLensTheme.Outline, RoundedCornerShape(12.dp))
+            .border(1.5.dp, ChessLensTheme.Outline, RoundedCornerShape(12.dp))
     ) {
         for (row in 0 until 8) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -451,7 +626,6 @@ fun ChessBoard(
                             val glyph = pieceToSolidUnicode(piece)
                             val isWhite = piece in 'A'..'Z'
                             if (isWhite) {
-                                // Thick dark silhouette behind + crisp white piece on top
                                 Text(
                                     text = glyph,
                                     fontSize = 30.sp,
@@ -462,12 +636,11 @@ fun ChessBoard(
                                 Text(
                                     text = glyph,
                                     fontSize = 25.sp,
-                                    color = Color(0xFFFFFFFF),
+                                    color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center
                                 )
                             } else {
-                                // Solid dark piece with subtle light drop shadow
                                 Text(
                                     text = glyph,
                                     fontSize = 28.sp,
@@ -509,13 +682,12 @@ private fun parseFenToBoard(fen: String): Array<Array<Char?>> {
     return rows
 }
 
-/** Use the solid Unicode chess set (♚♛♜♝♞♟) for both sides, then tint. */
 private fun pieceToSolidUnicode(piece: Char): String = when (piece.uppercaseChar()) {
-    'K' -> "\u265A" // ♚
-    'Q' -> "\u265B" // ♛
-    'R' -> "\u265C" // ♜
-    'B' -> "\u265D" // ♝
-    'N' -> "\u265E" // ♞
-    'P' -> "\u265F" // ♟
+    'K' -> "\u265A"
+    'Q' -> "\u265B"
+    'R' -> "\u265C"
+    'B' -> "\u265D"
+    'N' -> "\u265E"
+    'P' -> "\u265F"
     else -> ""
 }
