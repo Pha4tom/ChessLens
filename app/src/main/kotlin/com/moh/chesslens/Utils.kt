@@ -4,14 +4,15 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import com.github.bhlangonijr.chesslib.Board
 import com.github.bhlangonijr.chesslib.Piece
+import com.github.bhlangonijr.chesslib.PieceType
 import com.github.bhlangonijr.chesslib.Side
 import com.github.bhlangonijr.chesslib.Square
-import com.github.bhlangonijr.chesslib.move.Move
 import com.github.bhlangonijr.chesslib.move.MoveList
 import com.github.bhlangonijr.chesslib.pgn.PgnHolder
+import com.github.bhlangonijr.chesslib.game.GameResult as ChesslibGameResult
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -107,11 +108,6 @@ object MoveClassifier {
      * Brilliant and Great are **provisional**: they require sacrifice
      * verification (done later in the engine pass).  This function only
      * assigns BEST / GOOD / INACCURACY / MISTAKE / BLUNDER.
-     *
-     * @param evalBeforeCp engine eval before the move (side‑to‑move POV)
-     * @param evalAfterCp  engine eval after the move  (side‑to‑move POV)
-     * @param isBestMove   true if the played move equals the engine’s #1
-     * @param isBookMove   true if the position is in a known opening book
      */
     fun classify(
         evalBeforeCp: Int?,
@@ -139,8 +135,7 @@ object MoveClassifier {
 
     /**
      * Alternative Lichess‑style classification based on raw win‑probability
-     * drop (percentage points).  Useful as a sanity check or when EP data
-     * is not available.
+     * drop (percentage points).
      */
     fun classifyLichess(
         evalBeforeCp: Int,
@@ -167,8 +162,7 @@ object AccuracyCalculator {
 
     /**
      * Per‑move accuracy derived from win‑probability loss.
-     * This is a monotonic approximation of the Lichess accuracy curve:
-     * a 0‑loss move = 100%, a 15‑point loss ≈ 0%.
+     * A 0‑loss move = 100%, a 15‑point loss ≈ 0%.
      */
     fun perMove(evalBeforeCp: Int, evalAfterCp: Int): Double {
         val lossPoints = (WinProbability.fromEval(evalBeforeCp) -
@@ -177,8 +171,7 @@ object AccuracyCalculator {
     }
 
     /**
-     * Game accuracy: harmonic mean of per‑move accuracies, which
-     * penalises blunders more than a simple arithmetic mean.
+     * Game accuracy: harmonic mean of per‑move accuracies.
      */
     fun gameAccuracy(moves: List<MoveAnalysis>): Double {
         val values = moves.map { it.accuracy }.filter { it > 0.0 }
@@ -187,9 +180,7 @@ object AccuracyCalculator {
         return harmonic.coerceIn(0.0, 100.0)
     }
 
-    /**
-     * Average centipawn loss (ACPL) from a list of analyses.
-     */
+    /** Average centipawn loss (ACPL) from a list of analyses. */
     fun acpl(moves: List<MoveAnalysis>): Double {
         val losses = moves.map { it.cpLoss.toDouble() }
         return if (losses.isEmpty()) 0.0 else losses.average()
@@ -216,56 +207,77 @@ object PgnParser {
     /**
      * Parse a single PGN string and return the metadata + SAN move list.
      * Throws [IllegalArgumentException] if the PGN cannot be parsed.
+     *
+     * Note: chesslib's [PgnHolder] only reads from a file path, so this
+     * writes the PGN to a temporary file and cleans it up afterwards.
      */
-    fun parse(pgn: String): ParsedGame {
-        val holder = PgnHolder(pgn)
-        holder.loadPgn()
-        val game = holder.games.firstOrNull()
-            ?: throw IllegalArgumentException("No game found in PGN")
+    fun parse(pgn: String, tempDir: File? = null): ParsedGame {
+        val dir = tempDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+        val tempFile = File.createTempFile("chesslens_", ".pgn", dir)
+        try {
+            tempFile.writeText(pgn)
 
-        val moveList = game.mainLine // chesslib MoveList
+            val holder = PgnHolder(tempFile.absolutePath)
+            holder.loadPgn()
 
-        return ParsedGame(
-            white = game.white ?: "Unknown",
-            black = game.black ?: "Unknown",
-            whiteRating = game.whiteElo?.toIntOrNull(),
-            blackRating = game.blackElo?.toIntOrNull(),
-            result = GameResult.fromPgn(game.result ?: "*"),
-            timeControl = game.timeControl ?: "",
-            date = game.date ?: "",
-            movesSan = moveList.map { it.san }
-        )
+            val game = holder.games.firstOrNull()
+                ?: throw IllegalArgumentException("No game found in PGN")
+
+            // chesslib requires this before getHalfMoves() has content
+            game.loadMoveText()
+
+            val sanMoves = game.halfMoves.toSanArray().toList()
+
+            val chessLensResult = when (game.result) {
+                ChesslibGameResult.WHITE_WON -> GameResult.WHITE_WIN
+                ChesslibGameResult.BLACK_WON -> GameResult.BLACK_WIN
+                ChesslibGameResult.DRAW -> GameResult.DRAW
+                else -> GameResult.UNKNOWN
+            }
+
+            val whitePlayer = game.whitePlayer
+            val blackPlayer = game.blackPlayer
+
+            // TimeControl lives on Event (game -> round -> event)
+            val timeControl = try {
+                game.round?.event?.timeControl?.toPGNString() ?: ""
+            } catch (e: Exception) {
+                ""
+            }
+
+            return ParsedGame(
+                white = whitePlayer?.name ?: "Unknown",
+                black = blackPlayer?.name ?: "Unknown",
+                whiteRating = whitePlayer?.elo?.takeIf { it > 0 },
+                blackRating = blackPlayer?.elo?.takeIf { it > 0 },
+                result = chessLensResult,
+                timeControl = timeControl,
+                date = game.date ?: "",
+                movesSan = sanMoves
+            )
+        } finally {
+            tempFile.delete()
+        }
     }
 
     /**
      * Extract just the SAN moves from a PGN string without full metadata.
      */
-    fun extractMoves(pgn: String): List<String> {
-        val holder = PgnHolder(pgn)
-        holder.loadPgn()
-        val game = holder.games.firstOrNull()
-            ?: throw IllegalArgumentException("No game found in PGN")
-        return game.mainLine.map { it.san }
-    }
+    fun extractMoves(pgn: String): List<String> = parse(pgn).movesSan
 
     /**
-     * Convert a SAN move list into a list of UCI strings, replaying the
-     * game on a [Board].  Returns null if a move is illegal.
+     * Convert a SAN move list into a list of UCI strings.
+     * Returns null if any move is illegal.
      */
     fun sanToUci(sanMoves: List<String>): List<String>? {
-        val board = Board()
-        val uci = mutableListOf<String>()
-        for (san in sanMoves) {
-            try {
-                val move = board.legalMoves().firstOrNull { it.toString() == san }
-                    ?: return null
-                uci.add(move.from.toString() + move.to.toString())
-                board.doMove(move)
-            } catch (e: Exception) {
-                return null
-            }
+        if (sanMoves.isEmpty()) return emptyList()
+        return try {
+            val moveList = MoveList()
+            moveList.loadFromSan(sanMoves.joinToString(" "))
+            moveList.map { it.toString() } // Move.toString() = lowercase UCI
+        } catch (e: Exception) {
+            null
         }
-        return uci
     }
 }
 
@@ -285,25 +297,28 @@ object FenUtils {
     fun fullMoveNumber(fen: String): Int =
         fen.split(" ").getOrNull(5)?.toIntOrNull() ?: 1
 
-    /** Is the position a mate‑in‑N for the side to move? */
-    fun isMateIn(fen: String, board: Board = Board(fen)): Int? {
-        val moves = board.legalMoves()
-        if (moves.isEmpty() && board.isKingAttacked) return 0
-        return null
+    /** Returns 0 if the position is checkmate for the side to move, otherwise null. */
+    fun isMateIn(fen: String): Int? {
+        val board = Board()
+        board.loadFromFen(fen)
+        return if (board.isMated()) 0 else null
     }
 
     /** Simple material count (pawns=1, knights/bishops=3, rooks=5, queen=9). */
     fun materialBalance(fen: String): Int {
-        val board = Board(fen)
+        val board = Board()
+        board.loadFromFen(fen)
         var balance = 0
         for (square in Square.values()) {
-            val piece = board.getPiece(square) ?: continue
+            if (square == Square.NONE) continue
+            val piece = board.getPiece(square)
+            if (piece == Piece.NONE) continue
             val value = when (piece.pieceType) {
-                com.github.bhlangonijr.chesslib.PieceType.PAWN -> 1
-                com.github.bhlangonijr.chesslib.PieceType.KNIGHT,
-                com.github.bhlangonijr.chesslib.PieceType.BISHOP -> 3
-                com.github.bhlangonijr.chesslib.PieceType.ROOK -> 5
-                com.github.bhlangonijr.chesslib.PieceType.QUEEN -> 9
+                PieceType.PAWN -> 1
+                PieceType.KNIGHT -> 3
+                PieceType.BISHOP -> 3
+                PieceType.ROOK -> 5
+                PieceType.QUEEN -> 9
                 else -> 0
             }
             balance += if (piece.pieceSide == Side.WHITE) value else -value
@@ -328,7 +343,7 @@ object EvalGraphUtils {
     ): List<EvalPoint> {
         val raw = analyses.map { a ->
             val cp = a.evalAfterCp ?: 0
-            val side = FenUtils.sideToMove(a.fenAfter)
+            val side = FenUtils.sideToMove(a.fenBefore)
             val whiteCp = if (side == Side.WHITE) cp else -cp
             EvalPoint(
                 ply = a.ply,
@@ -355,10 +370,6 @@ object EvalGraphUtils {
 //  LRU CACHE FOR FEN EVALUATIONS
 // ─────────────────────────────────────────────────────────────
 
-/**
- * Thread‑safe LRU cache keyed by (FEN + depth + multiPV).
- * The value is the best‑move UCI plus its centipawn evaluation.
- */
 class FenEvalCache(maxSize: Int = 512) {
 
     data class Entry(
