@@ -9,12 +9,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.github.bhlangonijr.chesslib.Board
 import com.github.bhlangonijr.chesslib.Side
+import com.github.bhlangonijr.chesslib.move.MoveList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.BufferedReader
@@ -38,9 +37,9 @@ import kotlin.math.max
 data class EngineLine(
     val multipv: Int,
     val depth: Int,
-    val scoreCp: Int?,          // centipawns from side-to-move POV
-    val mateIn: Int?,           // mate in N from side-to-move POV
-    val pv: List<String>        // principal variation in UCI
+    val scoreCp: Int?,
+    val mateIn: Int?,
+    val pv: List<String>
 ) {
     val bestMoveUci: String get() = pv.firstOrNull() ?: ""
     val effectiveCp: Int
@@ -146,17 +145,15 @@ class StockfishEngine(
             return dest
         }
 
-        // 1) Check app assets/stockfish/stockfish.js first (if user bundled it manually)
         try {
             context.assets.open("$STOCKFISH_DIR/$STOCKFISH_FILE").use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
                 if (dest.length() > 50_000L) return dest
             }
         } catch (_: Exception) {
-            // Not in assets; proceed to download
+            // Not bundled in assets; download once below
         }
 
-        // 2) Download once from CDN and cache locally
         var lastError: Exception? = null
         for ((idx, urlStr) in CDN_URLS.withIndex()) {
             try {
@@ -316,7 +313,6 @@ class StockfishEngine(
                         engine = {
                             postMessage: function(cmd) {
                                 if (sf.postMessage) sf.postMessage(cmd);
-                                else if (sf.addMessageListener) { /* handled via onmessage */ }
                             }
                         };
                         emit('info string bridge_fallback_started');
@@ -366,7 +362,6 @@ class StockfishEngine(
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    // Fallback if onEngineReady fires slightly before page finished
                     view?.evaluateJavascript(
                         "(function(){ if (window.sendUci) { window.sendUci('uci'); return 'sent'; } return 'wait'; })();",
                         null
@@ -384,11 +379,9 @@ class StockfishEngine(
             val booted = withTimeout(15_000L) { readyDeferred.await() }
             if (!booted) return@withContext false
 
-            // Send uci + wait uciok
             sendRawUci("uci")
             withTimeout(10_000L) { uciDeferred.await() }
 
-            // Configure default MultiPV and wait readyok
             sendRawUci("setoption name MultiPV value $DEFAULT_MULTIPV")
             lastMultiPvSent = DEFAULT_MULTIPV
             sendRawUci("isready")
@@ -531,7 +524,6 @@ class StockfishEngine(
         multiPv: Int = DEFAULT_MULTIPV,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): PositionEval = withContext(Dispatchers.IO) {
-        // 1) Memory LRU cache
         memCache.get(fen, depth, multiPv)?.let { cached ->
             return@withContext PositionEval(
                 fen = fen,
@@ -548,7 +540,6 @@ class StockfishEngine(
             )
         }
 
-        // 2) Persistent DB cache
         val cacheKey = memCache.key(fen, depth, multiPv)
         db?.getCachedEval(cacheKey)?.let { cached ->
             memCache.put(fen, depth, multiPv, cached)
@@ -569,10 +560,8 @@ class StockfishEngine(
 
         ensureInitialized().getOrThrow()
 
-        // 3) Run engine search
         val result = runUciSearch(fen, depth, multiPv, timeoutMs)
 
-        // 4) Cache best line
         result.bestLine?.let { best ->
             val entry = FenEvalCache.Entry(
                 bestMoveUci = best.bestMoveUci,
@@ -591,7 +580,6 @@ class StockfishEngine(
         multiPv: Int,
         timeoutMs: Long
     ): PositionEval {
-        // Ensure only one search at a time
         while (searching.get()) {
             delay(25)
         }
@@ -616,7 +604,6 @@ class StockfishEngine(
         return try {
             withTimeout(timeoutMs) { deferred.await() }
         } catch (_: TimeoutCancellationException) {
-            // Hard timeout: ask engine to stop and return best lines collected so far
             withContext(Dispatchers.Main) {
                 sendRawUci("stop")
             }
@@ -637,10 +624,8 @@ class StockfishEngine(
     }
 
     /**
-     * Analyzes every move in [game] using Stockfish with two-phase optimization:
-     * - MultiPV=3 on the position before the move.
-     * - If played move == best move (line 1), skips the post-move search.
-     * - Otherwise evaluates the post-move position (using cache if already evaluated).
+     * Analyzes every move in [game] using Stockfish with two-phase optimization.
+     * Uses MoveList().loadFromSan() to convert SAN moves directly into legal Move objects.
      */
     suspend fun analyzeGame(
         game: ChessGame,
@@ -659,41 +644,38 @@ class StockfishEngine(
         val board = Board()
         val rawSteps = mutableListOf<RawStep>()
 
-        // Replay on chesslib Board to get exact FENs + UCI
-        for ((idx, san) in sanMoves.withIndex()) {
-            val ply = idx + 1
-            val fenBefore = board.fen
-            val move = try {
-                board.legalMoves().firstOrNull { it.toString() == san }
-                    ?: board.legalMoves().firstOrNull {
-                        board.san(it, false).equals(san, ignoreCase = true)
-                    }
-            } catch (_: Exception) {
-                null
-            }
-            if (move == null) break
+        val moveList = try {
+            MoveList().apply { loadFromSan(sanMoves.joinToString(" ")) }
+        } catch (_: Exception) {
+            null
+        }
 
-            val uci = move.from.toString().lowercase(Locale.US) +
-                    move.to.toString().lowercase(Locale.US)
+        if (moveList != null && moveList.size == sanMoves.size) {
+            moveList.forEachIndexed { idx, move ->
+                val ply = idx + 1
+                val fenBefore = board.fen
+                val uci = move.from.toString().lowercase(Locale.US) +
+                        move.to.toString().lowercase(Locale.US)
 
-            try {
-                board.doMove(move)
-            } catch (_: Exception) {
-                break
+                try {
+                    board.doMove(move)
+                } catch (_: Exception) {
+                    return@forEachIndexed
+                }
+                val fenAfter = board.fen
+                val san = sanMoves.getOrElse(idx) { uci }
+                rawSteps.add(RawStep(ply, (ply + 1) / 2, san, uci, fenBefore, fenAfter))
             }
-            val fenAfter = board.fen
-            rawSteps.add(RawStep(ply, (ply + 1) / 2, san, uci, fenBefore, fenAfter))
         }
 
         if (rawSteps.isEmpty()) return@withContext emptyList()
 
-        // Ensure engine ready before loop
         ensureInitialized().getOrThrow()
 
         val analyses = mutableListOf<MoveAnalysis>()
-        val evalAfterCache = mutableMapOf<String, Int>() // fen -> cp from side-to-move POV
+        val evalAfterCache = mutableMapOf<String, Int>()
 
-        for ((index, step) in rawSteps.withIndex()) {
+        for (step in rawSteps) {
             onProgress(
                 EngineAnalysisProgress(
                     currentPly = step.ply,
@@ -702,17 +684,14 @@ class StockfishEngine(
                 )
             )
 
-            // Analyze position BEFORE the move (MultiPV = 3)
             val evalBefore = analyzePosition(step.fenBefore, depth = depth, multiPv = DEFAULT_MULTIPV)
             val bestLine = evalBefore.bestLine
             val bestUci = evalBefore.bestMoveUci
             val isBestMove = bestUci.equals(step.uci, ignoreCase = true)
 
-            val moverSide = FenUtils.sideToMove(step.fenBefore)
             val evalBeforeMover = evalBefore.topScoreCp
             val mateBefore = evalBefore.topMateIn
 
-            // Two-phase check: if played move is already best, skip post-move search
             val evalAfterMover: Int
             val mateAfter: Int?
 
@@ -720,13 +699,11 @@ class StockfishEngine(
                 evalAfterMover = evalBeforeMover
                 mateAfter = mateBefore
             } else {
-                // Check if next ply's fenBefore or local map already has this fenAfter
                 val cachedOpponentCp = evalAfterCache[step.fenAfter]
                 if (cachedOpponentCp != null) {
                     evalAfterMover = -cachedOpponentCp
                     mateAfter = null
                 } else {
-                    // Search post-move position (opponent POV) and negate to mover POV
                     val postEval = analyzePosition(
                         step.fenAfter,
                         depth = depth,
@@ -738,12 +715,9 @@ class StockfishEngine(
                 }
             }
 
-            // Also store this position's eval for previous move lookup
             evalAfterCache[step.fenBefore] = evalBeforeMover
 
-            // Determine classification
             val classification = when {
-                // Provisional Brilliant/Great heuristic for engine best moves with sacrifice
                 isBestMove && isSacrificeOrOnlyMove(step.fenBefore, step.fenAfter) ->
                     MoveClassification.GREAT
                 else -> MoveClassifier.classify(
@@ -789,8 +763,6 @@ class StockfishEngine(
     }
 
     private fun isSacrificeOrOnlyMove(fenBefore: String, fenAfter: String): Boolean {
-        // Simple material swing check: if mover's material after move is >= 2 points lower
-        // than before, mark as potential Great/Brilliant sacrifice when engine still says best.
         val before = FenUtils.materialBalance(fenBefore)
         val after = FenUtils.materialBalance(fenAfter)
         val mover = FenUtils.sideToMove(fenBefore)
