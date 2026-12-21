@@ -90,10 +90,9 @@ private fun ChessLensApp() {
         val analyzed = analyses
         if (analyzed.isEmpty()) return
 
-        val suboptimalMoves = analyzed.filter {
+        val mistakes = analyzed.count {
             it.classification in MoveClassification.suboptimal
         }
-        val mistakes = suboptimalMoves.size
         val blunders = analyzed.count {
             it.classification == MoveClassification.BLUNDER ||
                     it.classification == MoveClassification.MISS
@@ -131,7 +130,6 @@ private fun ChessLensApp() {
             }
         }
 
-        // Float calculations for progress bars (safe Double -> Float conversions)
         val safeScore = (1.0 - (avgLoss / 200.0)).toFloat().coerceIn(0.25f, 0.95f)
         val threatScore = (1f - (blunders * 0.12f)).coerceIn(0.25f, 0.92f)
         val punishScore = (0.55f + (analyzed.count {
@@ -176,16 +174,34 @@ private fun ChessLensApp() {
         val whiteCounts = whiteMoves.groupingBy { it.classification }.eachCount()
         val blackCounts = blackMoves.groupingBy { it.classification }.eachCount()
 
-        val whiteAcc = AccuracyCalculator.gameAccuracy(whiteMoves)
-        val blackAcc = AccuracyCalculator.gameAccuracy(blackMoves)
+        val whiteAcc = AccuracyCalculator.gameAccuracy(
+            moves = whiteMoves,
+            rating = game.whiteRating ?: game.blackRating
+        )
+        val blackAcc = AccuracyCalculator.gameAccuracy(
+            moves = blackMoves,
+            rating = game.blackRating ?: game.whiteRating
+        )
 
         val whiteWon = game.result == GameResult.WHITE_WIN
         val blackWon = game.result == GameResult.BLACK_WIN
         val whiteLost = game.result == GameResult.BLACK_WIN
         val blackLost = game.result == GameResult.WHITE_WIN
 
-        val whiteGameRating = RatingEstimator.estimate(whiteAcc, whiteCounts, whiteWon, whiteLost)
-        val blackGameRating = RatingEstimator.estimate(blackAcc, blackCounts, blackWon, blackLost)
+        val whiteGameRating = RatingEstimator.estimate(
+            accuracy = whiteAcc,
+            counts = whiteCounts,
+            won = whiteWon,
+            lost = whiteLost,
+            opponentRating = game.blackRating
+        )
+        val blackGameRating = RatingEstimator.estimate(
+            accuracy = blackAcc,
+            counts = blackCounts,
+            won = blackWon,
+            lost = blackLost,
+            opponentRating = game.whiteRating
+        )
 
         whiteReport = PlayerReport(
             playerName = game.white.ifBlank { "White" },
@@ -224,7 +240,6 @@ private fun ChessLensApp() {
         analysisProgress = 0f
 
         scope.launch {
-            // 1) Try loading previously saved Stockfish analyses from SQLite
             val savedFromDb = if (game.id > 0) {
                 withContext(Dispatchers.IO) {
                     try {
@@ -252,7 +267,6 @@ private fun ChessLensApp() {
         }
     }
 
-    // Load saved profile + games on startup
     LaunchedEffect(Unit) {
         val profile = db.getUserProfile()
         if (profile.username.isNotBlank()) {
@@ -319,7 +333,7 @@ private fun ChessLensApp() {
             isAnalyzing = true
             analysisProgress = 0f
             analysisStatus = if (depth <= 13) {
-                "Fast pass: depth 13, ~220ms/position (MultiPV 3)…"
+                "Fast pass: depth 13, 220ms/position (MultiPV 3)…"
             } else {
                 "Fast pass d13 + deep pass on critical moves (depth $depth)…"
             }

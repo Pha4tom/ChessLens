@@ -9,7 +9,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.github.bhlangonijr.chesslib.Board
 import com.github.bhlangonijr.chesslib.Piece
-import com.github.bhlangonijr.chesslib.PieceType
 import com.github.bhlangonijr.chesslib.Side
 import com.github.bhlangonijr.chesslib.Square
 import com.github.bhlangonijr.chesslib.move.MoveList
@@ -31,7 +30,6 @@ import java.net.Socket
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 import kotlin.math.max
 
 data class EngineLine(
@@ -73,23 +71,23 @@ class StockfishEngine(
     private val db: DatabaseHelper? = null
 ) {
     companion object {
-    private const val STOCKFISH_DIR = "stockfish"
-    private const val STOCKFISH_JS = "stockfish.js"
-    private const val STOCKFISH_WASM = "stockfish.wasm"
-    private const val ENGINE_VERSION = "sf19-lite-single"
+        private const val STOCKFISH_DIR = "stockfish"
+        private const val STOCKFISH_JS = "stockfish.js"
+        private const val STOCKFISH_WASM = "stockfish.wasm"
+        private const val ENGINE_VERSION = "sf19-lite-single"
 
-    private const val FAST_DEPTH = 13
-    private const val FAST_MULTIPV = 3
-    private const val FAST_MOVETIME_MS = 220L
+        private const val FAST_DEPTH = 13
+        private const val FAST_MULTIPV = 3
+        private const val FAST_MOVETIME_MS = 220L
 
-    private const val DEEP_MULTIPV = 3
-    private const val DEEP_MOVETIME_MS = 800L
-    private const val DEEP_CP_LOSS_THRESHOLD = 60
+        private const val DEEP_MULTIPV = 3
+        private const val DEEP_MOVETIME_MS = 800L
+        private const val DEEP_CP_LOSS_THRESHOLD = 60
 
-    private const val HARD_TIMEOUT_MS = 5_000L
-    private const val MIN_JS_BYTES = 10_000L
-    private const val MIN_WASM_BYTES = 500_000L
-    
+        private const val HARD_TIMEOUT_MS = 5_000L
+        private const val MIN_JS_BYTES = 10_000L
+        private const val MIN_WASM_BYTES = 500_000L
+
         private val JS_URLS = listOf(
             "https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-lite-single.js",
             "https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/stockfish-19-lite-single.js"
@@ -132,8 +130,10 @@ class StockfishEngine(
             try {
                 onStatus("Preparing local Stockfish engine…")
                 val (jsFile, wasmFile) = ensureEngineFiles(onStatus)
+
                 onStatus("Starting local engine bridge…")
                 startLocalServer(jsFile, wasmFile)
+
                 onStatus("Booting WebView engine…")
                 val bootResult = bootWebView()
                 if (!bootResult.isSuccess) {
@@ -143,6 +143,7 @@ class StockfishEngine(
                         )
                     )
                 }
+
                 initialized.set(true)
                 onStatus("Stockfish ready")
                 Result.success(Unit)
@@ -160,6 +161,23 @@ class StockfishEngine(
             wasmDest.exists() && wasmDest.length() > MIN_WASM_BYTES
         ) {
             return jsDest to wasmDest
+        }
+
+        try {
+            context.assets.open("$STOCKFISH_DIR/$STOCKFISH_JS").use { input ->
+                jsDest.outputStream().use { output -> input.copyTo(output) }
+            }
+            try {
+                context.assets.open("$STOCKFISH_DIR/$STOCKFISH_WASM").use { input ->
+                    wasmDest.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (jsDest.length() > MIN_JS_BYTES && wasmDest.length() > MIN_WASM_BYTES) {
+                    return jsDest to wasmDest
+                }
+            } catch (_: Exception) {
+                if (jsDest.length() > MIN_JS_BYTES) return jsDest to null
+            }
+        } catch (_: Exception) {
         }
 
         var lastError: Exception? = null
@@ -589,16 +607,6 @@ class StockfishEngine(
         }
     }
 
-    /**
-     * Accurate single-pass + targeted deep pass with Chess.com-style rules.
-     *
-     * Key fixes vs previous version:
-     * 1) When played move == engine best move, evalAfterMover is set to evalBeforeMover
-     *    (eliminates MultiPV-3 shallow opponent-search noise that caused fake Great/100% accuracy).
-     * 2) Contiguous opening book (stops permanently once out of book).
-     * 3) Per-mover rating generosity.
-     * 4) Great = only-move / critical EP gap; Brilliant = opponent's BEST reply captures the piece.
-     */
     suspend fun analyzeGame(
         game: ChessGame,
         depth: Int = FAST_DEPTH,
@@ -630,6 +638,11 @@ class StockfishEngine(
             moveList.forEachIndexed { idx, move ->
                 val ply = idx + 1
                 val fenBefore = board.fen
+                val legalCount = try {
+                    board.legalMoves().size
+                } catch (_: Exception) {
+                    2
+                }
                 val uci = move.from.toString().lowercase(Locale.US) +
                         move.to.toString().lowercase(Locale.US)
                 try {
@@ -648,7 +661,8 @@ class StockfishEngine(
                         fenBefore = fenBefore,
                         fenAfter = fenAfter,
                         fromSq = move.from,
-                        toSq = move.to
+                        toSq = move.to,
+                        isForced = legalCount <= 1
                     )
                 )
             }
@@ -687,7 +701,7 @@ class StockfishEngine(
         }
 
         val analyses = mutableListOf<MoveAnalysis>()
-        var stillInBook = true
+        var inBook = true
 
         for (i in steps.indices) {
             val step = steps[i]
@@ -698,7 +712,6 @@ class StockfishEngine(
             val evalBeforeMover = before.topScoreCp
             val mateBefore = before.topMateIn
 
-            // CRITICAL FIX: if played move is engine's PV1, its evalAfter MUST equal evalBefore.
             val evalAfterMover: Int
             val mateAfter: Int?
             if (isBestMove) {
@@ -709,10 +722,9 @@ class StockfishEngine(
                 mateAfter = after.topMateIn?.let { -it }
             }
 
-            // Contiguous book: once off-book, stays off-book forever
-            val isBookMove = if (stillInBook) {
+            val isBookMove = if (inBook) {
                 val book = OpeningBook.isBookMove(sanMoves.take(step.ply))
-                if (!book) stillInBook = false
+                if (!book) inBook = false
                 book
             } else false
 
@@ -732,13 +744,20 @@ class StockfishEngine(
                 mateBefore = mateBefore,
                 mateAfter = mateAfter,
                 isBookMove = isBookMove,
+                isForcedMove = step.isForced,
                 rating = moverRating
             )
 
             val cpLoss = computeCpLoss(evalBeforeMover, mateBefore, evalAfterMover, mateAfter)
-            val winProbLoss = WinProbability.loss(evalBeforeMover, mateBefore, evalAfterMover, mateAfter)
-            val accuracy = if (isBestMove) 100.0 else {
-                AccuracyCalculator.perMove(evalBeforeMover, mateBefore, evalAfterMover, mateAfter)
+            val winProbLoss = WinProbability.loss(
+                evalBeforeMover, mateBefore, evalAfterMover, mateAfter, moverRating
+            )
+            val accuracy = when {
+                step.isForced || isBookMove -> 100.0
+                isBestMove -> 100.0
+                else -> AccuracyCalculator.perMove(
+                    evalBeforeMover, mateBefore, evalAfterMover, mateAfter, moverRating
+                )
             }
 
             analyses.add(
@@ -761,16 +780,17 @@ class StockfishEngine(
                     cpLoss = cpLoss,
                     winProbLoss = winProbLoss,
                     accuracy = accuracy,
-                    isBestMove = isBestMove
+                    isBestMove = isBestMove,
+                    isBookMove = isBookMove,
+                    isForcedMove = step.isForced
                 )
             )
         }
 
-        // Deep pass on critical moves only
         if (depth > FAST_DEPTH) {
             val criticalIndices = analyses.indices.filter { i ->
                 analyses[i].classification in MoveClassification.suboptimal ||
-                        analyses[i].cpLoss >= 60
+                        analyses[i].cpLoss >= DEEP_CP_LOSS_THRESHOLD
             }
             if (criticalIndices.isNotEmpty()) {
                 val deepEvals = mutableMapOf<Int, PositionEval>()
@@ -832,14 +852,21 @@ class StockfishEngine(
                         evalAfterMover = evalAfterMover,
                         mateBefore = mateBefore,
                         mateAfter = mateAfter,
-                        isBookMove = analyses[moveIdx].classification == MoveClassification.BOOK,
+                        isBookMove = analyses[moveIdx].isBookMove,
+                        isForcedMove = step.isForced,
                         rating = moverRating
                     )
 
                     val cpLoss = computeCpLoss(evalBeforeMover, mateBefore, evalAfterMover, mateAfter)
-                    val winProbLoss = WinProbability.loss(evalBeforeMover, mateBefore, evalAfterMover, mateAfter)
-                    val accuracy = if (isBestMove) 100.0 else {
-                        AccuracyCalculator.perMove(evalBeforeMover, mateBefore, evalAfterMover, mateAfter)
+                    val winProbLoss = WinProbability.loss(
+                        evalBeforeMover, mateBefore, evalAfterMover, mateAfter, moverRating
+                    )
+                    val accuracy = when {
+                        step.isForced || analyses[moveIdx].isBookMove -> 100.0
+                        isBestMove -> 100.0
+                        else -> AccuracyCalculator.perMove(
+                            evalBeforeMover, mateBefore, evalAfterMover, mateAfter, moverRating
+                        )
                     }
 
                     analyses[moveIdx] = analyses[moveIdx].copy(
@@ -890,18 +917,19 @@ class StockfishEngine(
         mateBefore: Int?,
         mateAfter: Int?,
         isBookMove: Boolean,
+        isForcedMove: Boolean,
         rating: Int?
     ): MoveClassification {
         if (isBookMove) return MoveClassification.BOOK
         if (mateAfter != null && mateAfter >= 0) return MoveClassification.BEST
 
         val epLoss = WinProbability.loss(
-            evalBeforeMover, mateBefore, evalAfterMover, mateAfter
+            evalBeforeMover, mateBefore, evalAfterMover, mateAfter, rating
         )
         val g = generosity(rating)
 
         if (isBestMove) {
-            if (isBrilliantCandidate(step, after, evalBeforeMover, mateAfter, rating)) {
+            if (isBrilliantCandidate(step, after, evalBeforeMover, mateAfter)) {
                 return MoveClassification.BRILLIANT
             }
             if (isGreatCandidate(before, evalBeforeMover, g)) {
@@ -910,22 +938,67 @@ class StockfishEngine(
             return MoveClassification.BEST
         }
 
-        // Non-best moves
-        val isMiss = isMissCandidate(evalBeforeMover, evalAfterMover, epLoss, mateBefore, mateAfter)
-        if (isMiss) return MoveClassification.MISS
+        if (isMissCandidate(evalBeforeMover, evalAfterMover, epLoss, mateBefore, mateAfter)) {
+            return MoveClassification.MISS
+        }
 
-        val cpBefore = evalBeforeMover
-        val cpAfter = evalAfterMover
-        val ep = WinProbability.loss(cpBefore, cpAfter)
-
-        return when {
-            ep <= 0.005 * g -> MoveClassification.EXCELLENT
-            ep <= 0.02 * g -> MoveClassification.EXCELLENT
-            ep <= 0.05 * g -> MoveClassification.GOOD
-            ep <= 0.10 * g -> MoveClassification.INACCURACY
-            ep <= 0.20 * g -> MoveClassification.MISTAKE
+        val base = when {
+            epLoss <= 0.005 * g -> MoveClassification.EXCELLENT
+            epLoss <= 0.02 * g -> MoveClassification.EXCELLENT
+            epLoss <= 0.05 * g -> MoveClassification.GOOD
+            epLoss <= 0.10 * g -> MoveClassification.INACCURACY
+            epLoss <= 0.20 * g -> MoveClassification.MISTAKE
             else -> MoveClassification.BLUNDER
         }
+
+        if ((base == MoveClassification.GOOD || base == MoveClassification.EXCELLENT) &&
+            isTrickyCandidate(step, evalBeforeMover, evalAfterMover, mateAfter)
+        ) {
+            return MoveClassification.TRICKY
+        }
+
+        return base
+    }
+
+    private fun isTrickyCandidate(
+        step: RawStep,
+        evalBeforeMover: Int,
+        evalAfterMover: Int,
+        mateAfter: Int?
+    ): Boolean {
+        if (mateAfter != null && mateAfter < 0) return false
+        if (evalAfterMover < -80) return false
+
+        val boardBefore = Board()
+        boardBefore.loadFromFen(step.fenBefore)
+        val movedPiece = boardBefore.getPiece(step.fromSq)
+        if (movedPiece == Piece.NONE) return false
+        if (FenUtils.pieceValue(movedPiece) < 2) return false
+
+        val boardAfter = Board()
+        boardAfter.loadFromFen(step.fenAfter)
+        val opponent = FenUtils.sideToMove(step.fenAfter)
+
+        val canCapture = try {
+            boardAfter.legalMoves().any { m ->
+                m.to == step.toSq &&
+                        boardAfter.getPiece(m.from).pieceSide == opponent
+            }
+        } catch (_: Exception) {
+            false
+        }
+        if (!canCapture) return false
+
+        val moverSide = FenUtils.sideToMove(step.fenBefore)
+        val oppKingSq = try {
+            boardAfter.getKingSquare(opponent)
+        } catch (_: Exception) {
+            Square.NONE
+        }
+        val givesCheck = oppKingSq != Square.NONE &&
+                FenUtils.isSquareAttackedBy(boardAfter, oppKingSq, moverSide)
+
+        return givesCheck || evalAfterMover >= evalBeforeMover - 40
     }
 
     private fun generosity(rating: Int?): Double = when {
@@ -937,20 +1010,14 @@ class StockfishEngine(
         else -> 1.0
     }
 
-    /**
-     * Brilliant: best move, sound piece sacrifice, not already crushing,
-     * and opponent's ENGINE BEST reply actually captures the sacrificed piece
-     * (or PV1 material delta <= -2).
-     */
     private fun isBrilliantCandidate(
         step: RawStep,
         after: PositionEval,
         evalBeforeMover: Int,
-        mateAfter: Int?,
-        rating: Int?
+        mateAfter: Int?
     ): Boolean {
         if (mateAfter != null && mateAfter < 0) return false
-        if (evalBeforeMover > 480) return false // not already completely winning
+        if (evalBeforeMover > 480) return false
         if (evalBeforeMover < -800) return false
 
         val boardBefore = Board()
@@ -959,10 +1026,8 @@ class StockfishEngine(
 
         val movedPiece = boardBefore.getPiece(step.fromSq)
         if (movedPiece == Piece.NONE) return false
-        val movedVal = FenUtils.pieceValue(movedPiece)
-        if (movedVal < 2) return false // real piece sacrifice (minor or higher)
+        if (FenUtils.pieceValue(movedPiece) < 2) return false
 
-        // Opponent's best reply must capture on toSq (or PV1 starts with that capture)
         val toLower = step.toSq.toString().lowercase(Locale.US)
         val pv1 = after.bestLine?.pv ?: emptyList()
         val bestReplyCaptures = (after.bestMoveUci.endsWith(toLower) && after.bestMoveUci.length >= 4) ||
@@ -970,7 +1035,6 @@ class StockfishEngine(
 
         if (!bestReplyCaptures) return false
 
-        // Verify material loss in post-move position
         val boardAfter = Board()
         boardAfter.loadFromFen(step.fenAfter)
         val moverSide = FenUtils.sideToMove(step.fenBefore)
@@ -980,10 +1044,6 @@ class StockfishEngine(
         return delta <= -2
     }
 
-    /**
-     * Great: best move that is a true critical only-move (based on MultiPV EP gap),
-     * not noisy evalAfter.
-     */
     private fun isGreatCandidate(
         before: PositionEval,
         evalBeforeMover: Int,
@@ -997,13 +1057,8 @@ class StockfishEngine(
 
         val secondCp = secondLine.effectiveCp
 
-        // Unique winning shot: best wins (+1.5), 2nd is not winning (<= +0.5)
         val uniqueWin = evalBeforeMover >= 140 && secondCp <= 50 && epGap >= 0.14 * generosity
-
-        // Unique save: best holds/draws (>=-0.4), 2nd is losing (<= -2.5)
         val uniqueSave = evalBeforeMover >= -40 && secondCp <= -250 && epGap >= 0.14 * generosity
-
-        // Huge only-move gap (e.g. forced tactical sequence)
         val hugeGap = epGap >= 0.26 * generosity && evalBeforeMover >= -150
 
         return uniqueWin || uniqueSave || hugeGap
@@ -1033,7 +1088,8 @@ class StockfishEngine(
         val fenBefore: String,
         val fenAfter: String,
         val fromSq: Square,
-        val toSq: Square
+        val toSq: Square,
+        val isForced: Boolean
     )
 
     private suspend fun sendRawUci(command: String) {
