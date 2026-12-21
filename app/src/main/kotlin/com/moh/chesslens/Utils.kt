@@ -18,6 +18,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 // ─────────────────────────────────────────────────────────────
 //  THEME
@@ -60,28 +61,44 @@ object Formatters {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  WIN PROBABILITY / EXPECTED POINTS
+//  RATING-AWARE WIN PROBABILITY / EXPECTED POINTS
 // ─────────────────────────────────────────────────────────────
 
 object WinProbability {
-    private const val K = 0.00368208
+    private const val DEFAULT_K = 0.00368208
 
-    fun fromEval(cp: Int): Double {
+    /** Rating-aware logistic slope: lower Elo converts small edges less reliably. */
+    fun kForRating(rating: Int?): Double = when {
+        rating == null -> DEFAULT_K
+        rating < 1000 -> 0.00320
+        rating < 1400 -> 0.00345
+        rating < 1800 -> DEFAULT_K
+        rating < 2200 -> 0.00390
+        else -> 0.00410
+    }
+
+    fun fromEval(cp: Int, rating: Int? = null): Double {
         val clamped = cp.coerceIn(-10_000, 10_000)
-        return 1.0 / (1.0 + exp(-K * clamped))
+        return 1.0 / (1.0 + exp(-kForRating(rating) * clamped))
     }
 
-    fun fromEval(cp: Int?, mateIn: Int?): Double {
+    fun fromEval(cp: Int?, mateIn: Int?, rating: Int? = null): Double {
         if (mateIn != null) return if (mateIn > 0) 1.0 else 0.0
-        return fromEval(cp ?: 0)
+        return fromEval(cp ?: 0, rating)
     }
 
-    fun loss(beforeCp: Int, afterCp: Int): Double =
-        max(0.0, fromEval(beforeCp) - fromEval(afterCp))
+    fun loss(beforeCp: Int, afterCp: Int, rating: Int? = null): Double =
+        max(0.0, fromEval(beforeCp, rating) - fromEval(afterCp, rating))
 
-    fun loss(beforeCp: Int?, beforeMate: Int?, afterCp: Int?, afterMate: Int?): Double {
-        val b = fromEval(beforeCp, beforeMate)
-        val a = fromEval(afterCp, afterMate)
+    fun loss(
+        beforeCp: Int?,
+        beforeMate: Int?,
+        afterCp: Int?,
+        afterMate: Int?,
+        rating: Int? = null
+    ): Double {
+        val b = fromEval(beforeCp, beforeMate, rating)
+        val a = fromEval(afterCp, afterMate, rating)
         return max(0.0, b - a)
     }
 }
@@ -93,56 +110,23 @@ object WinProbability {
 object OpeningBook {
 
     private val lines: Set<String> = setOf(
-        "e4 e5 Nf3 Nc6 Bb5",
-        "e4 e5 Nf3 Nc6 Bc4",
-        "e4 e5 Nf3 Nc6 d4",
-        "e4 e5 Nf3 Nf6",
-        "e4 e5 Nf3 d6",
-        "e4 e5 Nc3",
-        "e4 e5 f4",
-        "e4 e5 Bc4",
-        "e4 e5 d4",
-        "e4 c5 Nf3 d6",
-        "e4 c5 Nf3 Nc6",
-        "e4 c5 Nf3 e6",
-        "e4 c5 Nc3",
-        "e4 c5 c3",
-        "e4 c5 d4",
-        "e4 e6 d4 d5",
-        "e4 e6 d4 d5 Nc3",
-        "e4 e6 d4 d5 Nf3",
-        "e4 e6 d4 d5 e5",
-        "e4 e6 d4 d5 exd5",
-        "e4 c6 d4 d5",
-        "e4 c6 d4 d5 Nc3",
-        "e4 c6 d4 d5 Nf3",
+        "e4 e5 Nf3 Nc6 Bb5", "e4 e5 Nf3 Nc6 Bc4", "e4 e5 Nf3 Nc6 d4",
+        "e4 e5 Nf3 Nf6", "e4 e5 Nf3 d6", "e4 e5 Nc3", "e4 e5 f4",
+        "e4 e5 Bc4", "e4 e5 d4",
+        "e4 c5 Nf3 d6", "e4 c5 Nf3 Nc6", "e4 c5 Nf3 e6", "e4 c5 Nc3",
+        "e4 c5 c3", "e4 c5 d4",
+        "e4 e6 d4 d5", "e4 e6 d4 d5 Nc3", "e4 e6 d4 d5 Nf3",
+        "e4 e6 d4 d5 e5", "e4 e6 d4 d5 exd5",
+        "e4 c6 d4 d5", "e4 c6 d4 d5 Nc3", "e4 c6 d4 d5 Nf3",
         "e4 c6 d4 d5 e5",
-        "e4 d5 exd5",
-        "e4 d5 exd5 Qxd5 Nc3",
-        "e4 d6 d4 Nf6",
-        "e4 g6 d4 Bg7",
-        "e4 Nf6 e5 Nd5",
-        "d4 d5 c4",
-        "d4 d5 c4 e6",
-        "d4 d5 c4 c6",
-        "d4 d5 c4 dxc4",
-        "d4 d5 Nf3",
-        "d4 Nf6 c4 g6",
-        "d4 Nf6 c4 e6",
-        "d4 Nf6 c4 c5",
-        "d4 Nf6 c4 d5",
-        "d4 f5",
-        "d4 e6",
-        "d4 c5",
-        "c4 e5",
-        "c4 c5",
-        "c4 Nf6 Nc3",
-        "c4 g6",
-        "Nf3 d5 g3",
-        "Nf3 Nf6 c4",
-        "Nf3 d5",
-        "b3",
-        "f4"
+        "e4 d5 exd5", "e4 d5 exd5 Qxd5 Nc3",
+        "e4 d6 d4 Nf6", "e4 g6 d4 Bg7", "e4 Nf6 e5 Nd5",
+        "d4 d5 c4", "d4 d5 c4 e6", "d4 d5 c4 c6", "d4 d5 c4 dxc4",
+        "d4 d5 Nf3", "d4 Nf6 c4 g6", "d4 Nf6 c4 e6", "d4 Nf6 c4 c5",
+        "d4 Nf6 c4 d5", "d4 f5", "d4 e6", "d4 c5",
+        "c4 e5", "c4 c5", "c4 Nf6 Nc3", "c4 g6",
+        "Nf3 d5 g3", "Nf3 Nf6 c4", "Nf3 d5",
+        "b3", "f4"
     )
 
     private val firstMoves = setOf(
@@ -151,8 +135,8 @@ object OpeningBook {
     )
 
     /**
-     * Returns true ONLY if the entire sequence from ply 1 is still inside a
-     * known opening line prefix (contiguous book; stops permanently once off-book).
+     * True only if the entire sequence from ply 1 is still inside an opening prefix.
+     * Caller must track an `inBook` flag and stop calling once false.
      */
     fun isBookMove(sanMovesUpToPly: List<String>): Boolean {
         if (sanMovesUpToPly.isEmpty()) return false
@@ -167,18 +151,22 @@ object OpeningBook {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  ACCURACY (Lichess / CAPS2 exponential curve)
+//  ACCURACY (Fixed Lichess/CAPS curve + volatility-weighted blend)
 // ─────────────────────────────────────────────────────────────
 
 object AccuracyCalculator {
 
     private const val ACC_EXP_MULT = 103.1668100711649
     private const val ACC_EXP_SLOPE = 0.043544153754487161
-    private const val ACC_OFFSET = 3.16688100711649
 
-    fun perMove(evalBeforeCp: Int, evalAfterCp: Int): Double {
-        val wpBefore = WinProbability.fromEval(evalBeforeCp)
-        val wpAfter = WinProbability.fromEval(evalAfterCp)
+    // Exact offset so drop = 0.0 gives 100.0 cleanly (fixes 166881 vs 166810 typo)
+    private const val ACC_OFFSET = ACC_EXP_MULT - 100.0
+
+    private const val MIN_ACC_FLOOR = 1e-6
+
+    fun perMove(evalBeforeCp: Int, evalAfterCp: Int, rating: Int? = null): Double {
+        val wpBefore = WinProbability.fromEval(evalBeforeCp, rating)
+        val wpAfter = WinProbability.fromEval(evalAfterCp, rating)
         val dropPct = max(0.0, (wpBefore - wpAfter) * 100.0)
         val acc = ACC_EXP_MULT * exp(-ACC_EXP_SLOPE * dropPct) - ACC_OFFSET
         return acc.coerceIn(0.0, 100.0)
@@ -188,30 +176,91 @@ object AccuracyCalculator {
         evalBeforeCp: Int?,
         mateBefore: Int?,
         evalAfterCp: Int?,
-        mateAfter: Int?
+        mateAfter: Int?,
+        rating: Int? = null
     ): Double {
-        val wpBefore = WinProbability.fromEval(evalBeforeCp, mateBefore)
-        val wpAfter = WinProbability.fromEval(evalAfterCp, mateAfter)
+        val wpBefore = WinProbability.fromEval(evalBeforeCp, mateBefore, rating)
+        val wpAfter = WinProbability.fromEval(evalAfterCp, mateAfter, rating)
         val dropPct = max(0.0, (wpBefore - wpAfter) * 100.0)
         val acc = ACC_EXP_MULT * exp(-ACC_EXP_SLOPE * dropPct) - ACC_OFFSET
         return acc.coerceIn(0.0, 100.0)
     }
 
-    fun gameAccuracy(moves: List<MoveAnalysis>): Double {
-        val values = moves.map { it.accuracy }.filter { it > 0.0 }
-        if (values.isEmpty()) return 100.0
-        val harmonic = values.size / values.sumOf { 1.0 / it }
-        return harmonic.coerceIn(0.0, 100.0)
+    /**
+     * Lichess-style accuracy:
+     * - Book moves and forced moves (1 legal move) count as 100% and don't drag the score.
+     * - Weighted mean uses inverse local win% volatility (calm positions weigh more).
+     * - Blended 50/50 with harmonic mean so blunders still penalize without one move
+     *   destroying the whole score.
+     * - Zero accuracies are clamped to 1e-6, not dropped.
+     */
+    fun gameAccuracy(
+        moves: List<MoveAnalysis>,
+        rating: Int? = null
+    ): Double {
+        if (moves.isEmpty()) return 100.0
+
+        val scored = moves.mapIndexed { idx, m ->
+            val isTrivial = m.isBookMove || m.isForcedMove ||
+                    m.classification == MoveClassification.BOOK
+            val acc = if (isTrivial) 100.0 else m.accuracy.coerceIn(MIN_ACC_FLOOR, 100.0)
+            val wp = WinProbability.fromEval(m.evalBeforeCp, m.mateInBefore, rating) * 100.0
+            ScoredMove(idx, m, acc, wp, isTrivial)
+        }
+
+        // Harmonic mean over non-trivial moves (clamped floor prevents dropping 0)
+        val nonTrivial = scored.filter { !it.isTrivial }
+        val harmonic: Double = if (nonTrivial.isEmpty()) {
+            100.0
+        } else {
+            val sumInv = nonTrivial.sumOf { 1.0 / max(MIN_ACC_FLOOR, it.acc) }
+            (nonTrivial.size / sumInv).coerceIn(0.0, 100.0)
+        }
+
+        // Volatility-weighted arithmetic mean over all moves
+        var weightSum = 0.0
+        var weightedSum = 0.0
+        for (s in scored) {
+            val start = max(0, s.index - 2)
+            val end = min(scored.size - 1, s.index + 2)
+            val window = scored.subList(start, end + 1).map { it.wp }
+            val mean = window.average()
+            val variance = window.sumOf { (it - mean) * (it - mean) } / window.size
+            val stdDev = sqrt(variance).coerceIn(0.0, 100.0)
+
+            // Quiet/stable positions weigh more; chaotic tactical positions weigh less
+            val volatilityWeight = max(0.5, 1.0 - (stdDev / 100.0))
+            val w = if (s.isTrivial) volatilityWeight * 0.25 else volatilityWeight
+
+            weightSum += w
+            weightedSum += w * s.acc
+        }
+
+        val weightedMean = if (weightSum > 0.0) weightedSum / weightSum else harmonic
+
+        // If every move was book/forced, return 100
+        if (nonTrivial.isEmpty()) return weightedMean.coerceIn(0.0, 100.0)
+
+        val blended = 0.5 * weightedMean + 0.5 * harmonic
+        return blended.coerceIn(0.0, 100.0)
     }
 
     fun acpl(moves: List<MoveAnalysis>): Double {
         val losses = moves.map { it.cpLoss.toDouble() }
         return if (losses.isEmpty()) 0.0 else losses.average()
     }
+
+    private data class ScoredMove(
+        val index: Int,
+        val move: MoveAnalysis,
+        val acc: Double,
+        val wp: Double,
+        val isTrivial: Boolean
+    )
 }
 
 // ─────────────────────────────────────────────────────────────
-//  GAME RATING ESTIMATOR (Chess.com-style performance Elo)
+//  GAME RATING ESTIMATOR
 // ─────────────────────────────────────────────────────────────
 
 object RatingEstimator {
@@ -220,7 +269,8 @@ object RatingEstimator {
         accuracy: Double,
         counts: Map<MoveClassification, Int>,
         won: Boolean,
-        lost: Boolean
+        lost: Boolean,
+        opponentRating: Int? = null
     ): Int {
         val blunders = counts[MoveClassification.BLUNDER] ?: 0
         val mistakes = counts[MoveClassification.MISTAKE] ?: 0
@@ -235,7 +285,16 @@ object RatingEstimator {
             lost -> -80.0
             else -> 0.0
         }
-        return (base - penalty + resultBonus).roundToInt().coerceIn(400, 2800)
+
+        // If opponent Elo is known and game was decisive, anchor slightly toward it
+        val opponentAdjust = if (opponentRating != null && (won || lost)) {
+            val expected = base - penalty + resultBonus
+            (expected * 0.75 + opponentRating * 0.25)
+        } else {
+            base - penalty + resultBonus
+        }
+
+        return opponentAdjust.roundToInt().coerceIn(400, 2800)
     }
 }
 

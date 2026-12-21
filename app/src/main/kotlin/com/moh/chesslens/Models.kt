@@ -42,7 +42,6 @@ enum class MoveClassification(
         val suboptimal: List<MoveClassification> =
             listOf(INACCURACY, MISTAKE, MISS, BLUNDER)
 
-        /** Exact Chess.com Game Review row order (11 rows) */
         val reportOrder: List<MoveClassification> = listOf(
             BRILLIANT, GREAT, TRICKY, BOOK, BEST, EXCELLENT,
             GOOD, INACCURACY, MISTAKE, MISS, BLUNDER
@@ -85,7 +84,9 @@ data class MoveAnalysis(
     val cpLoss: Int = 0,
     val winProbLoss: Double = 0.0,
     val accuracy: Double = 100.0,
-    val isBestMove: Boolean = false
+    val isBestMove: Boolean = false,
+    val isBookMove: Boolean = false,
+    val isForcedMove: Boolean = false
 )
 
 data class PlayerReport(

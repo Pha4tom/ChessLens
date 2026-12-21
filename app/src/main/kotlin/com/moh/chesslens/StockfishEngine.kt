@@ -73,22 +73,23 @@ class StockfishEngine(
     private val db: DatabaseHelper? = null
 ) {
     companion object {
-        private const val STOCKFISH_DIR = "stockfish"
-        private const val STOCKFISH_JS = "stockfish.js"
-        private const val STOCKFISH_WASM = "stockfish.wasm"
-        private const val ENGINE_VERSION = "sf19-lite-single"
+    private const val STOCKFISH_DIR = "stockfish"
+    private const val STOCKFISH_JS = "stockfish.js"
+    private const val STOCKFISH_WASM = "stockfish.wasm"
+    private const val ENGINE_VERSION = "sf19-lite-single"
 
-        private const val FAST_DEPTH = 13
-        private const val FAST_MULTIPV = 3
-        private const val FAST_MOVETIME_MS = 220L
+    private const val FAST_DEPTH = 13
+    private const val FAST_MULTIPV = 3
+    private const val FAST_MOVETIME_MS = 220L
 
-        private const val DEEP_MULTIPV = 3
-        private const val DEEP_MOVETIME_MS = 800L
+    private const val DEEP_MULTIPV = 3
+    private const val DEEP_MOVETIME_MS = 800L
+    private const val DEEP_CP_LOSS_THRESHOLD = 60
 
-        private const val HARD_TIMEOUT_MS = 5_000L
-        private const val MIN_JS_BYTES = 10_000L
-        private const val MIN_WASM_BYTES = 500_000L
-
+    private const val HARD_TIMEOUT_MS = 5_000L
+    private const val MIN_JS_BYTES = 10_000L
+    private const val MIN_WASM_BYTES = 500_000L
+    
         private val JS_URLS = listOf(
             "https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-lite-single.js",
             "https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/stockfish-19-lite-single.js"
