@@ -268,6 +268,12 @@ private fun ChessLensApp() {
     }
 
     LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            try {
+                db.cleanupDatabase()
+            } catch (_: Exception) {
+            }
+        }
         val profile = db.getUserProfile()
         if (profile.username.isNotBlank()) {
             username = profile.username

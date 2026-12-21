@@ -25,12 +25,10 @@ import com.github.bhlangonijr.chesslib.Board
 import com.github.bhlangonijr.chesslib.Side
 import com.github.bhlangonijr.chesslib.Square
 import com.github.bhlangonijr.chesslib.move.Move
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-// ─────────────────────────────────────────────────────────────
-//  MOCK DATA (sample game + fallback report)
-// ─────────────────────────────────────────────────────────────
 
 object MockData {
 
@@ -58,7 +56,7 @@ object MockData {
             blackRating = 1810,
             result = GameResult.WHITE_WIN,
             timeControl = "300+3",
-            date = "2026.12.15",
+            date = "2026-12-15 00:00:00",
             moves = mockSans
         )
     }
@@ -77,7 +75,7 @@ object MockData {
                 blackRating = 1895,
                 result = GameResult.DRAW,
                 timeControl = "600+0",
-                date = "2026.12.14",
+                date = "2026-12-14 00:00:00",
                 moves = listOf("d4", "d5", "c4", "e6")
             ),
             ChessGame(
@@ -91,7 +89,7 @@ object MockData {
                 blackRating = 1855,
                 result = GameResult.BLACK_WIN,
                 timeControl = "180+2",
-                date = "2026.12.13",
+                date = "2026-12-13 00:00:00",
                 moves = listOf("e4", "c5", "Nf3", "d6")
             )
         )
@@ -204,10 +202,6 @@ object MockData {
     }
 }
 
-// ─────────────────────────────────────────────────────────────
-//  BRAND LOGO
-// ─────────────────────────────────────────────────────────────
-
 @Composable
 fun BrandLogo(modifier: Modifier = Modifier) {
     Row(
@@ -244,10 +238,6 @@ fun BrandLogo(modifier: Modifier = Modifier) {
     }
 }
 
-// ─────────────────────────────────────────────────────────────
-//  HOME SCREEN
-// ─────────────────────────────────────────────────────────────
-
 @Composable
 fun HomeScreen(
     username: String,
@@ -275,7 +265,6 @@ fun HomeScreen(
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        // Top brand bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -299,7 +288,6 @@ fun HomeScreen(
 
         Spacer(Modifier.height(22.dp))
 
-        // Big hero title
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center
@@ -330,7 +318,6 @@ fun HomeScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // Main card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(18.dp),
@@ -338,7 +325,6 @@ fun HomeScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                // Tabs: Chess.com | Lichess | PGN
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -458,7 +444,6 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Get a plan card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -555,10 +540,6 @@ fun HomeScreen(
     }
 }
 
-// ─────────────────────────────────────────────────────────────
-//  GAMES LIST SCREEN
-// ─────────────────────────────────────────────────────────────
-
 @Composable
 fun GamesListScreen(
     games: List<ChessGame>,
@@ -570,22 +551,14 @@ fun GamesListScreen(
     val filters = listOf("All", "Bullet", "Blitz", "Rapid")
 
     val filtered = remember(games, filter) {
-        when (filter) {
-            "Bullet" -> games.filter {
-                it.timeControl.startsWith("60") ||
-                        it.timeControl.startsWith("120") ||
-                        it.timeControl.startsWith("180")
-            }
-            "Blitz" -> games.filter {
-                it.timeControl.startsWith("300") ||
-                        it.timeControl.startsWith("180")
-            }
-            "Rapid" -> games.filter {
-                it.timeControl.startsWith("600") ||
-                        it.timeControl.startsWith("900")
-            }
-            else -> games
-        }
+        if (filter == "All") games
+        else games.filter { classifySpeed(it.timeControl) == filter }
+    }
+
+    val dateGroups = remember(filtered) {
+        filtered
+            .groupBy { dateGroupKey(it.date) }
+            .toSortedMap(compareByDescending { it })
     }
 
     LazyColumn(
@@ -623,8 +596,13 @@ fun GamesListScreen(
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 18.sp
                     )
-                    val avgRating = games.mapNotNull { it.whiteRating }
-                        .average().takeIf { !it.isNaN() }?.roundToInt()
+                    val avgRating = games.mapNotNull { g ->
+                        when {
+                            g.white.equals(playerName, ignoreCase = true) -> g.whiteRating
+                            g.black.equals(playerName, ignoreCase = true) -> g.blackRating
+                            else -> g.whiteRating
+                        }
+                    }.average().takeIf { !it.isNaN() }?.roundToInt()
                     Text(
                         text = "Chess.com • ${avgRating ?: "—"}",
                         color = ChessLensTheme.TextSecondary,
@@ -647,16 +625,19 @@ fun GamesListScreen(
             }
         }
 
-        // W/L/D history strip
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 games.take(16).forEach { g ->
-                    val color = when (g.result) {
-                        GameResult.WHITE_WIN -> ChessLensTheme.WhiteWin
-                        GameResult.BLACK_WIN -> ChessLensTheme.BlackWin
+                    val isPlayerWhite = g.white.equals(playerName, ignoreCase = true)
+                    val color = when {
+                        g.result == GameResult.DRAW -> ChessLensTheme.Draw
+                        g.result == GameResult.WHITE_WIN ->
+                            if (isPlayerWhite) ChessLensTheme.WhiteWin else ChessLensTheme.BlackWin
+                        g.result == GameResult.BLACK_WIN ->
+                            if (!isPlayerWhite) ChessLensTheme.WhiteWin else ChessLensTheme.BlackWin
                         else -> ChessLensTheme.Draw
                     }
                     Box(
@@ -670,7 +651,6 @@ fun GamesListScreen(
             }
         }
 
-        // Filter chips
         item {
             Row(
                 modifier = Modifier
@@ -705,20 +685,44 @@ fun GamesListScreen(
             }
         }
 
-        // Grouped by date
-        val grouped = filtered.groupBy { it.date.ifBlank { "Recent" } }
-        grouped.forEach { (dateLabel, dateGames) ->
+        val knownGroups = dateGroups.filterKeys { it != "Unknown" && it.length >= 10 }
+        val unknownGames = dateGroups["Unknown"].orEmpty()
+
+        knownGroups.forEach { (dateKey, dateGames) ->
             item {
                 Text(
-                    text = formatDateHeader(dateLabel),
+                    text = formatDateHeader(dateKey),
                     color = ChessLensTheme.TextSecondary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
                 )
             }
-            items(dateGames, key = { it.id }) { game ->
-                GameRowCard(game = game, onClick = { onSelectGame(game) })
+            items(dateGames.sortedByDescending { it.date }, key = { it.id }) { game ->
+                GameRowCard(
+                    game = game,
+                    playerName = playerName,
+                    onClick = { onSelectGame(game) }
+                )
+            }
+        }
+
+        if (unknownGames.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Recent",
+                    color = ChessLensTheme.TextSecondary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                )
+            }
+            items(unknownGames, key = { it.id }) { game ->
+                GameRowCard(
+                    game = game,
+                    playerName = playerName,
+                    onClick = { onSelectGame(game) }
+                )
             }
         }
 
@@ -726,29 +730,93 @@ fun GamesListScreen(
     }
 }
 
-private fun formatDateHeader(raw: String): String {
+private fun dateGroupKey(raw: String): String {
+    val s = raw.trim()
     return when {
-        raw.contains("2026.12.17") || raw.contains("2026-12-17") -> "Today"
-        raw.contains("2026.12.16") || raw.contains("2026-12-16") -> "Yesterday"
-        else -> raw
+        s.length >= 10 && s[4] == '-' -> s.substring(0, 10)
+        s.length >= 10 && s[4] == '.' -> s.substring(0, 10).replace('.', '-')
+        else -> "Unknown"
     }
+}
+
+private fun formatDateHeader(dateKey: String): String {
+    return try {
+        if (dateKey.length == 10 && dateKey[4] == '-') {
+            val date = LocalDate.parse(dateKey, DateTimeFormatter.ISO_LOCAL_DATE)
+            val today = LocalDate.now()
+            val yesterday = today.minusDays(1)
+            when (date) {
+                today -> "Today"
+                yesterday -> "Yesterday"
+                else -> date.format(DateTimeFormatter.ofPattern("yyyy.MM.dd"))
+            }
+        } else dateKey
+    } catch (_: Exception) {
+        dateKey
+    }
+}
+
+private fun classifySpeed(timeControl: String): String {
+    val s = timeControl.trim().lowercase()
+    if (s.isBlank()) return "Rapid"
+    if (s == "bullet") return "Bullet"
+    if (s == "blitz") return "Blitz"
+    if (s == "rapid" || s == "classical") return "Rapid"
+    if (s == "correspondence" || s.contains("/")) return "Daily"
+    val base = s.substringBefore('+').substringBefore('-').toIntOrNull() ?: return "Rapid"
+    return when {
+        base < 180 -> "Bullet"
+        base < 600 -> "Blitz"
+        else -> "Rapid"
+    }
+}
+
+private fun formatTimeControl(tc: String): String {
+    val s = tc.trim()
+    if (s.isBlank()) return "Rapid"
+    if (s.contains("/")) return "Daily"
+    if (s.equals("bullet", true) || s.equals("blitz", true) ||
+        s.equals("rapid", true) || s.equals("classical", true) ||
+        s.equals("correspondence", true)
+    ) return s.replaceFirstChar { it.uppercase() }
+
+    val parts = s.split("+")
+    val base = parts.getOrNull(0)?.toIntOrNull()
+    val inc = parts.getOrNull(1)?.toIntOrNull()
+    if (base != null) {
+        val mins = base / 60.0
+        val minsStr = if (mins % 1.0 == 0.0) mins.toInt().toString() else "%.1f".format(mins)
+        return if (inc != null && inc > 0) "$minsStr+$inc min" else "$minsStr min"
+    }
+    return s
 }
 
 @Composable
 private fun GameRowCard(
     game: ChessGame,
+    playerName: String,
     onClick: () -> Unit
 ) {
-    val badgeColor = when (game.result) {
-        GameResult.WHITE_WIN, GameResult.BLACK_WIN -> ChessLensTheme.WhiteWin
-        GameResult.DRAW -> ChessLensTheme.Draw
-        else -> ChessLensTheme.Draw
-    }
-    val badgeLetter = when (game.result) {
-        GameResult.WHITE_WIN -> "W"
-        GameResult.BLACK_WIN -> "L"
-        GameResult.DRAW -> "D"
-        else -> "?"
+    val isPlayerWhite = game.white.equals(playerName, ignoreCase = true)
+    val isPlayerBlack = game.black.equals(playerName, ignoreCase = true)
+
+    val (badgeLetter, badgeColor) = when {
+        game.result == GameResult.DRAW -> "D" to ChessLensTheme.Draw
+        isPlayerWhite -> if (game.result == GameResult.WHITE_WIN) {
+            "W" to ChessLensTheme.WhiteWin
+        } else {
+            "L" to ChessLensTheme.BlackWin
+        }
+        isPlayerBlack -> if (game.result == GameResult.BLACK_WIN) {
+            "W" to ChessLensTheme.WhiteWin
+        } else {
+            "L" to ChessLensTheme.BlackWin
+        }
+        else -> when (game.result) {
+            GameResult.WHITE_WIN -> "W" to ChessLensTheme.WhiteWin
+            GameResult.BLACK_WIN -> "L" to ChessLensTheme.BlackWin
+            else -> "?" to ChessLensTheme.Draw
+        }
     }
 
     Surface(
@@ -789,7 +857,7 @@ private fun GameRowCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${game.timeControl.ifBlank { "Rapid" }} • ${game.platform.label}",
+                    text = "${formatTimeControl(game.timeControl)} • ${game.platform.label}",
                     color = ChessLensTheme.TextSecondary,
                     fontSize = 12.sp
                 )
@@ -810,10 +878,6 @@ private fun GameRowCard(
         }
     }
 }
-
-// ─────────────────────────────────────────────────────────────
-//  REVIEW SCREEN (DailyChessCoach / Chess.com layout)
-// ─────────────────────────────────────────────────────────────
 
 @Composable
 fun ReviewScreen(
@@ -840,7 +904,6 @@ fun ReviewScreen(
         ?: analyses.firstOrNull()?.fenBefore
         ?: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
-    // Small classification dots along the graph line (Chess.com style)
     val moveDots = remember(analyses) {
         analyses.mapNotNull { m ->
             when (m.classification) {
@@ -858,7 +921,6 @@ fun ReviewScreen(
         }
     }
 
-    // Larger error markers for mistakes / misses / blunders
     val errorMarkers = remember(analyses) {
         analyses.mapNotNull { m ->
             when (m.classification) {
@@ -877,7 +939,6 @@ fun ReviewScreen(
             .verticalScroll(rememberScrollState())
             .padding(14.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -897,7 +958,6 @@ fun ReviewScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Main report card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(18.dp),
@@ -937,7 +997,6 @@ fun ReviewScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Stockfish control card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -1037,7 +1096,6 @@ fun ReviewScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Board Review toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1180,10 +1238,6 @@ fun ReviewScreen(
     }
 }
 
-// ─────────────────────────────────────────────────────────────
-//  INSIGHTS SCREEN
-// ─────────────────────────────────────────────────────────────
-
 data class InsightsSummary(
     val currentRating: Int = 1099,
     val biggestLeakTitle: String = "Finishing won games",
@@ -1234,7 +1288,6 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // 4 yellow progress segments
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1252,7 +1305,6 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(18.dp))
 
-        // Banner
         Surface(
             color = Color(0xFFF5EFE0),
             shape = RoundedCornerShape(14.dp),
@@ -1292,7 +1344,6 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Biggest leak card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -1324,7 +1375,6 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Report card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -1391,7 +1441,6 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Side-by-side Daily plan & Your mistakes
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)

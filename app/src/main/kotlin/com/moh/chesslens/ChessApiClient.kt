@@ -19,10 +19,6 @@ class ChessApiClient(private val context: Context) {
 
     private val userAgent = "ChessLens/1.0 (Android)"
 
-    // ─────────────────────────────────────────────────────────
-    //  PUBLIC ENTRY POINT
-    // ─────────────────────────────────────────────────────────
-
     suspend fun fetchGames(
         platform: Platform,
         username: String,
@@ -45,10 +41,6 @@ class ChessApiClient(private val context: Context) {
         }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  CHESS.COM
-    // ─────────────────────────────────────────────────────────
-
     suspend fun fetchChessComGames(username: String, limit: Int): List<ChessGame> =
         withContext(Dispatchers.IO) {
             val archivesUrl =
@@ -60,8 +52,8 @@ class ChessApiClient(private val context: Context) {
 
             val urls = (0 until archives.length()).map { archives.getString(it) }
             val collected = mutableListOf<ChessGame>()
+            val seenUrls = mutableSetOf<String>()
 
-            // Walk backwards from the most recent archive month
             for (archiveUrl in urls.asReversed()) {
                 if (collected.size >= limit) break
                 try {
@@ -77,6 +69,9 @@ class ChessApiClient(private val context: Context) {
                         if (pgn.isBlank()) continue
 
                         val url = obj.optString("url", "")
+                        val dedupKey = url.ifBlank { pgn }
+                        if (!seenUrls.add(dedupKey)) continue
+
                         val timeControl = obj.optString("time_control", "")
                         val endTime = obj.optLong("end_time", 0L)
                         val whiteObj = obj.optJSONObject("white")
@@ -100,10 +95,10 @@ class ChessApiClient(private val context: Context) {
                         val blackRating = parsed?.blackRating
                             ?: blackObj?.optInt("rating", 0)?.takeIf { it > 0 }
 
-                        val dateStr = if (parsed?.date?.isNotBlank() == true) {
-                            parsed.date
-                        } else {
-                            formatDate(endTime * 1000L)
+                        val dateStr = when {
+                            endTime > 0L -> formatTimestamp(endTime * 1000L)
+                            parsed?.date?.isNotBlank() == true -> normalizePgnDate(parsed.date)
+                            else -> formatTimestamp(System.currentTimeMillis())
                         }
 
                         collected.add(
@@ -124,15 +119,10 @@ class ChessApiClient(private val context: Context) {
                         )
                     }
                 } catch (_: Exception) {
-                    // Skip broken archive month and continue
                 }
             }
             collected
         }
-
-    // ─────────────────────────────────────────────────────────
-    //  LICHESS
-    // ─────────────────────────────────────────────────────────
 
     suspend fun fetchLichessGames(
         username: String,
@@ -153,6 +143,7 @@ class ChessApiClient(private val context: Context) {
         val raw = httpGet(url, headers)
         val lines = raw.split("\n").filter { it.isNotBlank() }
         val games = mutableListOf<ChessGame>()
+        val seenIds = mutableSetOf<String>()
 
         for (line in lines) {
             if (games.size >= limit) break
@@ -162,17 +153,23 @@ class ChessApiClient(private val context: Context) {
                 if (pgn.isBlank()) continue
 
                 val id = obj.optString("id", "")
-                val gameUrl = if (id.isNotBlank()) "https://lichess.org/$id" else ""
+                val dedupKey = id.ifBlank { pgn }
+                if (!seenIds.add(dedupKey)) continue
 
+                val gameUrl = if (id.isNotBlank()) "https://lichess.org/$id" else ""
                 val createdAt = obj.optLong("createdAt", 0L)
                 val players = obj.optJSONObject("players")
                 val whiteObj = players?.optJSONObject("white")
                 val blackObj = players?.optJSONObject("black")
 
                 val whiteUser = whiteObj?.optJSONObject("user")?.optString("name", "")
-                    ?.takeIf { it.isNotBlank() } ?: whiteObj?.optString("aiLevel", "")?.let { "Stockfish $it" } ?: "White"
+                    ?.takeIf { it.isNotBlank() }
+                    ?: whiteObj?.optString("aiLevel", "")?.let { "Stockfish $it" }
+                    ?: "White"
                 val blackUser = blackObj?.optJSONObject("user")?.optString("name", "")
-                    ?.takeIf { it.isNotBlank() } ?: blackObj?.optString("aiLevel", "")?.let { "Stockfish $it" } ?: "Black"
+                    ?.takeIf { it.isNotBlank() }
+                    ?: blackObj?.optString("aiLevel", "")?.let { "Stockfish $it" }
+                    ?: "Black"
 
                 val whiteRating = whiteObj?.optInt("rating", 0)?.takeIf { it > 0 }
                 val blackRating = blackObj?.optInt("rating", 0)?.takeIf { it > 0 }
@@ -181,6 +178,12 @@ class ChessApiClient(private val context: Context) {
                     PgnParser.parse(pgn, context.cacheDir)
                 } catch (_: Exception) {
                     null
+                }
+
+                val dateStr = when {
+                    createdAt > 0L -> formatTimestamp(createdAt)
+                    parsed?.date?.isNotBlank() == true -> normalizePgnDate(parsed.date)
+                    else -> formatTimestamp(System.currentTimeMillis())
                 }
 
                 games.add(
@@ -195,21 +198,15 @@ class ChessApiClient(private val context: Context) {
                         result = parsed?.result ?: GameResult.UNKNOWN,
                         timeControl = parsed?.timeControl?.takeIf { it.isNotBlank() }
                             ?: obj.optString("speed", ""),
-                        date = parsed?.date?.takeIf { it.isNotBlank() }
-                            ?: formatDate(createdAt),
+                        date = dateStr,
                         moves = parsed?.movesSan ?: emptyList()
                     )
                 )
             } catch (_: Exception) {
-                // Skip malformed NDJSON line
             }
         }
         games
     }
-
-    // ─────────────────────────────────────────────────────────
-    //  MANUAL PGN
-    // ─────────────────────────────────────────────────────────
 
     fun parseManualPgn(pgn: String): ChessGame {
         val trimmed = pgn.trim()
@@ -228,20 +225,12 @@ class ChessApiClient(private val context: Context) {
             blackRating = parsed?.blackRating,
             result = parsed?.result ?: GameResult.UNKNOWN,
             timeControl = parsed?.timeControl ?: "",
-            date = parsed?.date?.takeIf { it.isNotBlank() } ?: formatDate(System.currentTimeMillis()),
+            date = parsed?.date?.takeIf { it.isNotBlank() }?.let { normalizePgnDate(it) }
+                ?: formatTimestamp(System.currentTimeMillis()),
             moves = parsed?.movesSan ?: extractMovesFallback(trimmed)
         )
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  PROVISIONAL MOVE REPLAY (until Stockfish pass runs)
-    // ─────────────────────────────────────────────────────────
-
-    /**
-     * Replays a [ChessGame] on a local [Board] so ReviewScreen can step through
-     * real positions, highlighting squares, and showing provisional badges/eval.
-     * Will be replaced/augmented by the Stockfish engine pass next.
-     */
     fun buildProvisionalAnalyses(game: ChessGame): List<MoveAnalysis> {
         val sanMoves = game.moves.ifEmpty { PgnParser.extractMovesSafe(game.pgn) }
         if (sanMoves.isEmpty()) return emptyList()
@@ -294,7 +283,7 @@ class ChessApiClient(private val context: Context) {
                 }
 
                 val evalBeforeForLoss = evalBeforeSide
-                val evalAfterForLoss = evalBeforeForLoss - delta // loss relative to mover
+                val evalAfterForLoss = evalBeforeForLoss - delta
                 val lossProb = WinProbability.loss(evalBeforeForLoss, evalAfterForLoss)
                 val acc = AccuracyCalculator.perMove(evalBeforeForLoss, evalAfterForLoss)
 
@@ -326,10 +315,6 @@ class ChessApiClient(private val context: Context) {
         return result
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  HTTP + JSON HELPERS
-    // ─────────────────────────────────────────────────────────
-
     private fun httpGet(urlString: String, headers: Map<String, String>): String {
         val url = URL(urlString)
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -353,16 +338,25 @@ class ChessApiClient(private val context: Context) {
         }
     }
 
-    private fun formatDate(epochMillis: Long): String {
-        if (epochMillis <= 0L) return ""
-        return SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(epochMillis))
+    private fun formatTimestamp(epochMillis: Long): String {
+        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+            .format(Date(epochMillis))
+    }
+
+    private fun normalizePgnDate(raw: String): String {
+        val s = raw.trim()
+        if (s.length >= 19 && s[4] == '-' && s[10] == ' ') return s.substring(0, 19)
+        if (s.length >= 10 && s[4] == '-') return s.substring(0, 10) + " 00:00:00"
+        if (s.length >= 10 && s[4] == '.') {
+            return s.substring(0, 10).replace('.', '-') + " 00:00:00"
+        }
+        return formatTimestamp(System.currentTimeMillis())
     }
 
     private fun extractMovesFallback(pgn: String): List<String> {
         return try {
             PgnParser.extractMoves(pgn)
         } catch (_: Exception) {
-            // Very crude fallback: strip tags and move numbers
             val text = pgn.lines()
                 .filterNot { it.trim().startsWith("[") }
                 .joinToString(" ")
@@ -371,12 +365,12 @@ class ChessApiClient(private val context: Context) {
                 .replace(Regex("[?!]+"), "")
                 .trim()
             if (text.isBlank()) emptyList()
-            else text.split(Regex("\\s+")).filter { it.isNotBlank() && it != "1-0" && it != "0-1" && it != "1/2-1/2" && it != "*" }
+            else text.split(Regex("\\s+"))
+                .filter { it.isNotBlank() && it != "1-0" && it != "0-1" && it != "1/2-1/2" && it != "*" }
         }
     }
 }
 
-// Safe extractor used by UI/preview if PgnParser throws
 private fun PgnParser.extractMovesSafe(pgn: String): List<String> {
     return try {
         extractMoves(pgn)

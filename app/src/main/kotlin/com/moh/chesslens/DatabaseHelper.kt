@@ -8,29 +8,29 @@ import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.util.Date
+import java.util.Locale
 
 class DatabaseHelper(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
     companion object {
         private const val DB_NAME = "chesslens.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
-        // Tables
         private const val TABLE_PROFILE = "user_profile"
         private const val TABLE_GAMES = "games"
         private const val TABLE_ANALYSES = "move_analyses"
         private const val TABLE_EVAL_CACHE = "eval_cache"
 
-        // Profile columns
         private const val COL_ID = "id"
         private const val COL_USERNAME = "username"
         private const val COL_PLATFORM = "platform"
         private const val COL_LICHESS_TOKEN = "lichess_token"
         private const val COL_FIRST_LAUNCH = "is_first_launch"
 
-        // Game columns
         private const val COL_GAME_ID = "id"
         private const val COL_GAME_PLATFORM = "platform"
         private const val COL_GAME_URL = "url"
@@ -45,7 +45,6 @@ class DatabaseHelper(context: Context) :
         private const val COL_MOVES_JSON = "moves_json"
         private const val COL_ANALYZED = "analyzed"
 
-        // Analysis columns
         private const val COL_ANALYSIS_ID = "id"
         private const val COL_FK_GAME_ID = "game_id"
         private const val COL_PLY = "ply"
@@ -68,7 +67,6 @@ class DatabaseHelper(context: Context) :
         private const val COL_ACCURACY = "accuracy"
         private const val COL_IS_BEST = "is_best_move"
 
-        // Eval cache columns
         private const val COL_CACHE_KEY = "cache_key"
         private const val COL_CACHE_BEST_UCI = "best_move_uci"
         private const val COL_CACHE_EVAL = "eval_cp"
@@ -150,6 +148,7 @@ class DatabaseHelper(context: Context) :
 
         db.execSQL("CREATE INDEX idx_analyses_game ON $TABLE_ANALYSES($COL_FK_GAME_ID)")
         db.execSQL("CREATE INDEX idx_games_date ON $TABLE_GAMES($COL_DATE)")
+        db.execSQL("CREATE INDEX idx_games_url ON $TABLE_GAMES($COL_GAME_URL)")
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -158,16 +157,171 @@ class DatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_ANALYSES")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_GAMES")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_EVAL_CACHE")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_PROFILE")
-        onCreate(db)
+        if (oldVersion < 2) {
+            try {
+                normalizeAndDeduplicate(db)
+            } catch (_: Exception) {
+            }
+        }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  USER PROFILE
-    // ─────────────────────────────────────────────────────────
+    suspend fun cleanupDatabase() = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        normalizeAndDeduplicate(db)
+    }
+
+    private fun normalizeAndDeduplicate(db: SQLiteDatabase) {
+        db.beginTransaction()
+        try {
+            data class Row(
+                val id: Long,
+                val url: String,
+                val pgn: String,
+                val date: String,
+                val analyzed: Int
+            )
+
+            val rows = mutableListOf<Row>()
+            db.query(
+                TABLE_GAMES,
+                arrayOf(COL_GAME_ID, COL_GAME_URL, COL_PGN, COL_DATE, COL_ANALYZED),
+                null, null, null, null, "$COL_GAME_ID ASC"
+            ).use { c ->
+                while (c.moveToNext()) {
+                    rows.add(
+                        Row(
+                            id = c.getLong(0),
+                            url = c.getString(1) ?: "",
+                            pgn = c.getString(2) ?: "",
+                            date = c.getString(3) ?: "",
+                            analyzed = c.getInt(4)
+                        )
+                    )
+                }
+            }
+
+            for (r in rows) {
+                val norm = normalizeDateString(r.date)
+                if (norm != r.date) {
+                    val v = ContentValues().apply { put(COL_DATE, norm) }
+                    db.update(TABLE_GAMES, v, "$COL_GAME_ID = ?", arrayOf(r.id.toString()))
+                }
+            }
+
+            val grouped = mutableMapOf<String, MutableList<Row>>()
+            for (r in rows) {
+                val key = if (r.url.isNotBlank()) "url:${r.url}" else "pgn:${r.pgn}"
+                grouped.getOrPut(key) { mutableListOf() }.add(r)
+            }
+
+            for ((_, list) in grouped) {
+                if (list.size <= 1) continue
+
+                val keeper = list.sortedWith(
+                    compareByDescending<Row> { it.analyzed }
+                        .thenByDescending { !it.date.endsWith(" 00:00:00") }
+                        .thenBy { it.id }
+                ).first()
+
+                for (dup in list) {
+                    if (dup.id == keeper.id) continue
+                    val keeperHasAnalyses = hasAnalyses(db, keeper.id)
+                    if (!keeperHasAnalyses && hasAnalyses(db, dup.id)) {
+                        val v = ContentValues().apply { put(COL_FK_GAME_ID, keeper.id) }
+                        db.update(
+                            TABLE_ANALYSES, v,
+                            "$COL_FK_GAME_ID = ?", arrayOf(dup.id.toString())
+                        )
+                        val av = ContentValues().apply { put(COL_ANALYZED, 1) }
+                        db.update(
+                            TABLE_GAMES, av,
+                            "$COL_GAME_ID = ?", arrayOf(keeper.id.toString())
+                        )
+                    }
+                    db.delete(TABLE_GAMES, "$COL_GAME_ID = ?", arrayOf(dup.id.toString()))
+                }
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun hasAnalyses(db: SQLiteDatabase, gameId: Long): Boolean {
+        db.query(
+            TABLE_ANALYSES,
+            arrayOf(COL_ANALYSIS_ID),
+            "$COL_FK_GAME_ID = ?",
+            arrayOf(gameId.toString()),
+            null, null, null, "1"
+        ).use { c -> return c.moveToFirst() }
+    }
+
+    private fun normalizeDateString(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return formatTimestamp(System.currentTimeMillis())
+
+        if (s.length >= 19 && s[4] == '-' && s[10] == ' ') {
+            return s.substring(0, 19)
+        }
+        if (s.length >= 10 && s[4] == '-') {
+            return s.substring(0, 10) + " 00:00:00"
+        }
+        if (s.length >= 10 && s[4] == '.') {
+            return s.substring(0, 10).replace('.', '-') + " 00:00:00"
+        }
+        if (s.equals("Today", ignoreCase = true)) {
+            return LocalDate.now().toString() + " 00:00:00"
+        }
+        if (s.equals("Yesterday", ignoreCase = true)) {
+            return LocalDate.now().minusDays(1).toString() + " 00:00:00"
+        }
+        return formatTimestamp(System.currentTimeMillis())
+    }
+
+    private fun formatTimestamp(epochMillis: Long): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        return sdf.format(Date(epochMillis))
+    }
+
+    private fun findExistingGameId(db: SQLiteDatabase, url: String, pgn: String): Long? {
+        val selection: String
+        val args: Array<String>
+        if (url.isNotBlank()) {
+            selection = "$COL_GAME_URL = ?"
+            args = arrayOf(url)
+        } else {
+            if (pgn.isBlank()) return null
+            selection = "$COL_PGN = ?"
+            args = arrayOf(pgn)
+        }
+        db.query(
+            TABLE_GAMES, arrayOf(COL_GAME_ID), selection, args,
+            null, null, "$COL_GAME_ID ASC", "1"
+        ).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else null
+        }
+    }
+
+    private fun maybeUpgradeDate(db: SQLiteDatabase, gameId: Long, newDate: String) {
+        db.query(
+            TABLE_GAMES, arrayOf(COL_DATE), "$COL_GAME_ID = ?",
+            arrayOf(gameId.toString()), null, null, null
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val old = c.getString(0) ?: ""
+                val oldNorm = normalizeDateString(old)
+                val newNorm = normalizeDateString(newDate)
+                val oldHasTime = !oldNorm.endsWith(" 00:00:00")
+                val newHasTime = !newNorm.endsWith(" 00:00:00")
+                if ((!oldHasTime && newHasTime) || newNorm > oldNorm) {
+                    val v = ContentValues().apply { put(COL_DATE, newNorm) }
+                    db.update(TABLE_GAMES, v, "$COL_GAME_ID = ?", arrayOf(gameId.toString()))
+                }
+            }
+        }
+    }
 
     suspend fun getUserProfile(): UserProfile = withContext(Dispatchers.IO) {
         readableDatabase.query(
@@ -202,15 +356,25 @@ class DatabaseHelper(context: Context) :
         )
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  GAMES
-    // ─────────────────────────────────────────────────────────
-
     suspend fun insertGames(games: List<ChessGame>): List<Long> = withContext(Dispatchers.IO) {
         val db = writableDatabase
+        val insertedIds = mutableListOf<Long>()
+        val seenKeys = mutableSetOf<String>()
+
         db.beginTransaction()
         try {
-            val ids = games.map { game ->
+            for (game in games) {
+                val normDate = normalizeDateString(game.date)
+                val key = if (game.url.isNotBlank()) "url:${game.url}" else "pgn:${game.pgn}"
+                if (!seenKeys.add(key)) continue
+
+                val existingId = findExistingGameId(db, game.url, game.pgn)
+                if (existingId != null) {
+                    maybeUpgradeDate(db, existingId, normDate)
+                    insertedIds.add(existingId)
+                    continue
+                }
+
                 val values = ContentValues().apply {
                     put(COL_GAME_PLATFORM, game.platform.name)
                     put(COL_GAME_URL, game.url)
@@ -221,17 +385,18 @@ class DatabaseHelper(context: Context) :
                     put(COL_BLACK_RATING, game.blackRating)
                     put(COL_RESULT, game.result.name)
                     put(COL_TIME_CONTROL, game.timeControl)
-                    put(COL_DATE, game.date)
+                    put(COL_DATE, normDate)
                     put(COL_MOVES_JSON, movesToJson(game.moves))
                     put(COL_ANALYZED, if (game.analysis != null) 1 else 0)
                 }
-                db.insert(TABLE_GAMES, null, values)
+                val id = db.insert(TABLE_GAMES, null, values)
+                if (id > 0) insertedIds.add(id)
             }
             db.setTransactionSuccessful()
-            ids
         } finally {
             db.endTransaction()
         }
+        insertedIds
     }
 
     suspend fun getAllGames(limit: Int = 100): List<ChessGame> = withContext(Dispatchers.IO) {
@@ -268,10 +433,6 @@ class DatabaseHelper(context: Context) :
         )
         Unit
     }
-
-    // ─────────────────────────────────────────────────────────
-    //  MOVE ANALYSES
-    // ─────────────────────────────────────────────────────────
 
     suspend fun saveMoveAnalyses(gameId: Long, analyses: List<MoveAnalysis>) =
         withContext(Dispatchers.IO) {
@@ -354,10 +515,6 @@ class DatabaseHelper(context: Context) :
             list
         }
 
-    // ─────────────────────────────────────────────────────────
-    //  EVAL CACHE  (persistent LRU backing store)
-    // ─────────────────────────────────────────────────────────
-
     suspend fun getCachedEval(key: String): FenEvalCache.Entry? =
         withContext(Dispatchers.IO) {
             readableDatabase.query(
@@ -394,10 +551,6 @@ class DatabaseHelper(context: Context) :
         Unit
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  CURSOR / JSON HELPERS
-    // ─────────────────────────────────────────────────────────
-
     private fun Cursor.toChessGame(): ChessGame {
         val platformName = getString(getColumnIndexOrThrow(COL_GAME_PLATFORM))
         val resultName = getString(getColumnIndexOrThrow(COL_RESULT))
@@ -429,12 +582,8 @@ class DatabaseHelper(context: Context) :
         return if (isNull(index)) null else getInt(index)
     }
 
-    private fun movesToJson(moves: List<String>): String =
-        JSONArray(moves).toString()
-
-    private fun listToJson(list: List<String>): String =
-        JSONArray(list).toString()
-
+    private fun movesToJson(moves: List<String>): String = JSONArray(moves).toString()
+    private fun listToJson(list: List<String>): String = JSONArray(list).toString()
     private fun jsonToList(json: String): List<String> {
         val array = JSONArray(json)
         return List(array.length()) { i -> array.optString(i) }
