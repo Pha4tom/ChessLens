@@ -158,7 +158,8 @@ object MockData {
                     cpLoss = abs(delta),
                     winProbLoss = loss,
                     accuracy = acc,
-                    isBestMove = isBest
+                    isBestMove = isBest,
+                    isBookMove = ply <= 4
                 )
             )
         }

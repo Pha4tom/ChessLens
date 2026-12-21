@@ -174,14 +174,8 @@ private fun ChessLensApp() {
         val whiteCounts = whiteMoves.groupingBy { it.classification }.eachCount()
         val blackCounts = blackMoves.groupingBy { it.classification }.eachCount()
 
-        val whiteAcc = AccuracyCalculator.gameAccuracy(
-            moves = whiteMoves,
-            rating = game.whiteRating ?: game.blackRating
-        )
-        val blackAcc = AccuracyCalculator.gameAccuracy(
-            moves = blackMoves,
-            rating = game.blackRating ?: game.whiteRating
-        )
+        val whiteAcc = AccuracyCalculator.gameAccuracy(whiteMoves)
+        val blackAcc = AccuracyCalculator.gameAccuracy(blackMoves)
 
         val whiteWon = game.result == GameResult.WHITE_WIN
         val blackWon = game.result == GameResult.BLACK_WIN
@@ -193,14 +187,16 @@ private fun ChessLensApp() {
             counts = whiteCounts,
             won = whiteWon,
             lost = whiteLost,
-            opponentRating = game.blackRating
+            opponentRating = game.blackRating,
+            playerRating = game.whiteRating
         )
         val blackGameRating = RatingEstimator.estimate(
             accuracy = blackAcc,
             counts = blackCounts,
             won = blackWon,
             lost = blackLost,
-            opponentRating = game.whiteRating
+            opponentRating = game.whiteRating,
+            playerRating = game.blackRating
         )
 
         whiteReport = PlayerReport(
@@ -339,9 +335,9 @@ private fun ChessLensApp() {
             isAnalyzing = true
             analysisProgress = 0f
             analysisStatus = if (depth <= 13) {
-                "Fast pass: depth 13, 220ms/position (MultiPV 3)…"
+                "Fast pass: 90k nodes/position (MultiPV 3)…"
             } else {
-                "Fast pass d13 + deep pass on critical moves (depth $depth)…"
+                "Fast pass + symmetric deep pass (${if (depth >= 18) "900k" else "700k"} nodes on critical positions)…"
             }
             try {
                 val results = engine.analyzeGame(
