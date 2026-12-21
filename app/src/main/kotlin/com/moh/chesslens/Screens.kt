@@ -29,7 +29,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // ─────────────────────────────────────────────────────────────
-//  MOCK DATA (for sample review when offline)
+//  MOCK DATA (sample game + fallback report)
 // ─────────────────────────────────────────────────────────────
 
 object MockData {
@@ -133,7 +133,7 @@ object MockData {
 
             val isBest = abs(delta) <= 10
             val cls = when {
-                ply <= 6 -> MoveClassification.BOOK
+                ply <= 4 -> MoveClassification.BOOK
                 ply % 14 == 0 -> MoveClassification.BLUNDER
                 ply % 9 == 0 -> MoveClassification.MISTAKE
                 ply % 5 == 0 -> MoveClassification.INACCURACY
@@ -169,14 +169,17 @@ object MockData {
 
     fun buildReportForWhite(analyses: List<MoveAnalysis>): PlayerReport {
         val whiteMoves = analyses.filter { it.ply % 2 == 1 }
+        val counts = whiteMoves.groupingBy { it.classification }.eachCount()
+        val acc = AccuracyCalculator.gameAccuracy(whiteMoves)
         return PlayerReport(
             playerName = "MohChess",
             color = "white",
             rating = 1840,
-            accuracy = AccuracyCalculator.gameAccuracy(whiteMoves),
+            gameRating = RatingEstimator.estimate(acc, counts, won = true, lost = false),
+            accuracy = acc,
             acpl = AccuracyCalculator.acpl(whiteMoves),
             moveCount = whiteMoves.size,
-            classificationCounts = whiteMoves.groupingBy { it.classification }.eachCount(),
+            classificationCounts = counts,
             evalGraph = EvalGraphUtils.toWhitePerspective(analyses),
             moveAnalyses = analyses
         )
@@ -184,14 +187,17 @@ object MockData {
 
     fun buildReportForBlack(analyses: List<MoveAnalysis>): PlayerReport {
         val blackMoves = analyses.filter { it.ply % 2 == 0 }
+        val counts = blackMoves.groupingBy { it.classification }.eachCount()
+        val acc = AccuracyCalculator.gameAccuracy(blackMoves)
         return PlayerReport(
             playerName = "TacticsHunter",
             color = "black",
             rating = 1810,
-            accuracy = AccuracyCalculator.gameAccuracy(blackMoves),
+            gameRating = RatingEstimator.estimate(acc, counts, won = false, lost = true),
+            accuracy = acc,
             acpl = AccuracyCalculator.acpl(blackMoves),
             moveCount = blackMoves.size,
-            classificationCounts = blackMoves.groupingBy { it.classification }.eachCount(),
+            classificationCounts = counts,
             evalGraph = EvalGraphUtils.toWhitePerspective(analyses),
             moveAnalyses = analyses
         )
@@ -199,7 +205,7 @@ object MockData {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  BRAND LOGO ROW
+//  BRAND LOGO
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -239,7 +245,7 @@ fun BrandLogo(modifier: Modifier = Modifier) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  HOME SCREEN (DailyChessCoach style, ChessLens brand)
+//  HOME SCREEN
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -293,7 +299,7 @@ fun HomeScreen(
 
         Spacer(Modifier.height(22.dp))
 
-        // Big hero title matching DailyChessCoach layout, branded
+        // Big hero title
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center
@@ -324,7 +330,7 @@ fun HomeScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // Main card with tabs + input + big yellow button
+        // Main card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(18.dp),
@@ -332,7 +338,7 @@ fun HomeScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                // Segmented tabs: Chess.com | Lichess | PGN
+                // Tabs: Chess.com | Lichess | PGN
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -409,7 +415,6 @@ fun HomeScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // Big yellow button
                 Button(
                     onClick = {
                         if (selectedTab == Platform.MANUAL) {
@@ -453,7 +458,7 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Get a plan from your games card
+        // Get a plan card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -505,7 +510,6 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Sample review quick button
         OutlinedButton(
             onClick = onOpenSampleReview,
             shape = RoundedCornerShape(12.dp),
@@ -521,7 +525,6 @@ fun HomeScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // Feature / brand info section (replacing "Is the game review really free?")
         Text(
             text = "About ChessLens Review",
             color = ChessLensTheme.TextPrimary,
@@ -544,7 +547,7 @@ fun HomeScreen(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Your accuracy, every move graded from Brilliant to Blunder, the best move in each position, and your recurring mistakes to replay on the board.",
+            text = "Your accuracy, every move graded from Brilliant to Blunder, best alternatives, and your recurring mistakes to replay on the board.",
             color = ChessLensTheme.TextSecondary,
             fontSize = 13.sp,
             lineHeight = 19.sp
@@ -553,7 +556,7 @@ fun HomeScreen(
 }
 
 // ─────────────────────────────────────────────────────────────
-//  GAMES LIST SCREEN (DailyChessCoach style)
+//  GAMES LIST SCREEN
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -568,9 +571,19 @@ fun GamesListScreen(
 
     val filtered = remember(games, filter) {
         when (filter) {
-            "Bullet" -> games.filter { it.timeControl.startsWith("60") || it.timeControl.startsWith("120") || it.timeControl.startsWith("180") }
-            "Blitz" -> games.filter { it.timeControl.startsWith("300") || it.timeControl.startsWith("180") }
-            "Rapid" -> games.filter { it.timeControl.startsWith("600") || it.timeControl.startsWith("900") }
+            "Bullet" -> games.filter {
+                it.timeControl.startsWith("60") ||
+                        it.timeControl.startsWith("120") ||
+                        it.timeControl.startsWith("180")
+            }
+            "Blitz" -> games.filter {
+                it.timeControl.startsWith("300") ||
+                        it.timeControl.startsWith("180")
+            }
+            "Rapid" -> games.filter {
+                it.timeControl.startsWith("600") ||
+                        it.timeControl.startsWith("900")
+            }
             else -> games
         }
     }
@@ -584,7 +597,6 @@ fun GamesListScreen(
     ) {
         item {
             Spacer(Modifier.height(10.dp))
-            // Player header card
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -611,7 +623,8 @@ fun GamesListScreen(
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 18.sp
                     )
-                    val avgRating = games.mapNotNull { it.whiteRating }.average().takeIf { !it.isNaN() }?.roundToInt()
+                    val avgRating = games.mapNotNull { it.whiteRating }
+                        .average().takeIf { !it.isNaN() }?.roundToInt()
                     Text(
                         text = "Chess.com • ${avgRating ?: "—"}",
                         color = ChessLensTheme.TextSecondary,
@@ -692,7 +705,7 @@ fun GamesListScreen(
             }
         }
 
-        // Game list grouped by date
+        // Grouped by date
         val grouped = filtered.groupBy { it.date.ifBlank { "Recent" } }
         grouped.forEach { (dateLabel, dateGames) ->
             item {
@@ -726,7 +739,6 @@ private fun GameRowCard(
     game: ChessGame,
     onClick: () -> Unit
 ) {
-    val isWin = game.result == GameResult.WHITE_WIN || game.result == GameResult.BLACK_WIN
     val badgeColor = when (game.result) {
         GameResult.WHITE_WIN, GameResult.BLACK_WIN -> ChessLensTheme.WhiteWin
         GameResult.DRAW -> ChessLensTheme.Draw
@@ -800,7 +812,7 @@ private fun GameRowCard(
 }
 
 // ─────────────────────────────────────────────────────────────
-//  REVIEW SCREEN (DailyChessCoach report + Chess.com board review)
+//  REVIEW SCREEN (DailyChessCoach / Chess.com layout)
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -816,7 +828,7 @@ fun ReviewScreen(
     onCancelStockfish: () -> Unit = {}
 ) {
     var currentPly by remember { mutableStateOf(0) }
-    var selectedDepth by remember { mutableStateOf(12) }
+    var selectedDepth by remember { mutableStateOf(13) }
     var boardFlipped by remember { mutableStateOf(false) }
     var showBoardSection by remember { mutableStateOf(true) }
 
@@ -828,10 +840,30 @@ fun ReviewScreen(
         ?: analyses.firstOrNull()?.fenBefore
         ?: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
+    // Small classification dots along the graph line (Chess.com style)
+    val moveDots = remember(analyses) {
+        analyses.mapNotNull { m ->
+            when (m.classification) {
+                MoveClassification.BRILLIANT -> m.ply to m.classification.color
+                MoveClassification.GREAT -> m.ply to m.classification.color
+                MoveClassification.TRICKY -> m.ply to m.classification.color
+                MoveClassification.BEST -> m.ply to Color(0xFF81B64C)
+                MoveClassification.EXCELLENT -> m.ply to Color(0xFF96BC4B)
+                MoveClassification.INACCURACY -> m.ply to m.classification.color
+                MoveClassification.MISTAKE -> m.ply to m.classification.color
+                MoveClassification.MISS -> m.ply to m.classification.color
+                MoveClassification.BLUNDER -> m.ply to m.classification.color
+                else -> null
+            }
+        }
+    }
+
+    // Larger error markers for mistakes / misses / blunders
     val errorMarkers = remember(analyses) {
         analyses.mapNotNull { m ->
             when (m.classification) {
-                MoveClassification.BLUNDER, MoveClassification.MISS -> m.ply to m.classification.color
+                MoveClassification.BLUNDER,
+                MoveClassification.MISS,
                 MoveClassification.MISTAKE -> m.ply to m.classification.color
                 else -> null
             }
@@ -845,7 +877,7 @@ fun ReviewScreen(
             .verticalScroll(rememberScrollState())
             .padding(14.dp)
     ) {
-        // Top bar
+        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -865,7 +897,7 @@ fun ReviewScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Main report card (matches DailyChessCoach screenshot)
+        // Main report card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(18.dp),
@@ -873,37 +905,39 @@ fun ReviewScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                // Eval graph at top
                 EvalGraph(
                     points = whiteReport.evalGraph,
-                    errorMarkers = errorMarkers
+                    errorMarkers = errorMarkers,
+                    moveDots = moveDots
                 )
 
                 Spacer(Modifier.height(14.dp))
 
-                // Accuracy boxes + center label
                 AccuracyReportHeader(
                     whiteName = whiteReport.playerName,
                     whiteAccuracy = whiteReport.accuracy,
                     whiteAcpl = whiteReport.acpl,
                     blackName = blackReport.playerName,
                     blackAccuracy = blackReport.accuracy,
-                    blackAcpl = blackReport.acpl
+                    blackAcpl = blackReport.acpl,
+                    whiteGameRating = whiteReport.gameRating,
+                    blackGameRating = blackReport.gameRating
                 )
 
                 Spacer(Modifier.height(14.dp))
 
-                // Classification breakdown table
                 ClassificationBreakdownTable(
                     whiteCounts = whiteReport.classificationCounts,
-                    blackCounts = blackReport.classificationCounts
+                    blackCounts = blackReport.classificationCounts,
+                    whiteGameRating = whiteReport.gameRating,
+                    blackGameRating = blackReport.gameRating
                 )
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        // Big yellow Start Review / Analyze button + depth selector
+        // Stockfish control card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -923,7 +957,7 @@ fun ReviewScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(12, 16, 18).forEach { d ->
+                        listOf(13, 16, 18).forEach { d ->
                             val sel = d == selectedDepth
                             Surface(
                                 color = if (sel) ChessLensTheme.Purple
@@ -1003,7 +1037,7 @@ fun ReviewScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Board + move navigation section
+        // Board Review toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1078,7 +1112,6 @@ fun ReviewScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // Move list
             Text(
                 text = "Move by Move",
                 color = ChessLensTheme.TextPrimary,
@@ -1091,7 +1124,8 @@ fun ReviewScreen(
                 val ply = idx + 1
                 val selected = ply == currentPly
                 Surface(
-                    color = if (selected) ChessLensTheme.SurfaceVariant else ChessLensTheme.Surface,
+                    color = if (selected) ChessLensTheme.SurfaceVariant
+                    else ChessLensTheme.Surface,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
                         1.dp,
@@ -1118,16 +1152,10 @@ fun ReviewScreen(
                             MoveBadge(classification = move.classification)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            val whiteEval = if (move.ply % 2 == 1) {
-                                move.evalAfterCp
-                            } else {
-                                move.evalAfterCp?.let { -it }
-                            }
-                            val whiteMate = if (move.ply % 2 == 1) {
-                                move.mateInAfter
-                            } else {
-                                move.mateInAfter?.let { -it }
-                            }
+                            val whiteEval = if (move.ply % 2 == 1) move.evalAfterCp
+                            else move.evalAfterCp?.let { -it }
+                            val whiteMate = if (move.ply % 2 == 1) move.mateInAfter
+                            else move.mateInAfter?.let { -it }
                             Text(
                                 text = Formatters.eval(whiteEval, whiteMate),
                                 color = if ((whiteEval ?: 0) >= 0) ChessLensTheme.Gold
@@ -1153,7 +1181,7 @@ fun ReviewScreen(
 }
 
 // ─────────────────────────────────────────────────────────────
-//  INSIGHTS SCREEN ("Your plan to 2400 is ready." style)
+//  INSIGHTS SCREEN
 // ─────────────────────────────────────────────────────────────
 
 data class InsightsSummary(
@@ -1189,7 +1217,6 @@ fun InsightsScreen(
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1225,7 +1252,7 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(18.dp))
 
-        // Banner "Your plan to 2400 is ready."
+        // Banner
         Surface(
             color = Color(0xFFF5EFE0),
             shape = RoundedCornerShape(14.dp),
@@ -1261,12 +1288,11 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Rating curve card
         RatingProgressCard(currentRating = summary.currentRating, targetRating = 2400)
 
         Spacer(Modifier.height(14.dp))
 
-        // What costs you the most
+        // Biggest leak card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -1298,7 +1324,7 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Your report (From your last 20 games)
+        // Report card
         Surface(
             color = ChessLensTheme.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -1365,7 +1391,7 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Daily plan & Your mistakes side by side
+        // Side-by-side Daily plan & Your mistakes
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1444,7 +1470,6 @@ fun InsightsScreen(
 
         Spacer(Modifier.height(18.dp))
 
-        // Full Daily Plan list
         Text(
             text = "Daily training tasks",
             color = ChessLensTheme.TextPrimary,

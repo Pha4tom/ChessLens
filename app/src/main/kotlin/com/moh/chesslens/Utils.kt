@@ -3,14 +3,16 @@ package com.moh.chesslens
 import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import com.github.bhlangonijr.chesslib.Board
+import com.github.bhlangonijr.chesslib.File
 import com.github.bhlangonijr.chesslib.Piece
 import com.github.bhlangonijr.chesslib.PieceType
+import com.github.bhlangonijr.chesslib.Rank
 import com.github.bhlangonijr.chesslib.Side
 import com.github.bhlangonijr.chesslib.Square
 import com.github.bhlangonijr.chesslib.game.GameResult as ChesslibGameResult
 import com.github.bhlangonijr.chesslib.move.MoveList
 import com.github.bhlangonijr.chesslib.pgn.PgnHolder
-import java.io.File
+import java.io.File as JavaFile
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -55,9 +57,6 @@ object Formatters {
 
     fun accuracy(value: Double): String = "%.1f".format(value)
     fun acpl(value: Double): String = "%.1f".format(value)
-
-    fun toSideToMove(cp: Int, sideToMove: Side): Int =
-        if (sideToMove == Side.WHITE) cp else -cp
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -73,24 +72,14 @@ object WinProbability {
     }
 
     fun fromEval(cp: Int?, mateIn: Int?): Double {
-        if (mateIn != null) {
-            return if (mateIn > 0) 1.0 else 0.0
-        }
+        if (mateIn != null) return if (mateIn > 0) 1.0 else 0.0
         return fromEval(cp ?: 0)
     }
-
-    fun winPercent(cp: Int): Double =
-        50.0 + 50.0 * (2.0 / (1.0 + exp(-K * cp)) - 1.0)
 
     fun loss(beforeCp: Int, afterCp: Int): Double =
         max(0.0, fromEval(beforeCp) - fromEval(afterCp))
 
-    fun loss(
-        beforeCp: Int?,
-        beforeMate: Int?,
-        afterCp: Int?,
-        afterMate: Int?
-    ): Double {
+    fun loss(beforeCp: Int?, beforeMate: Int?, afterCp: Int?, afterMate: Int?): Double {
         val b = fromEval(beforeCp, beforeMate)
         val a = fromEval(afterCp, afterMate)
         return max(0.0, b - a)
@@ -98,12 +87,12 @@ object WinProbability {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  OPENING BOOK
+//  OPENING BOOK (contiguous prefix only)
 // ─────────────────────────────────────────────────────────────
 
 object OpeningBook {
 
-    private val prefixes: Set<String> = setOf(
+    private val lines: Set<String> = setOf(
         "e4 e5 Nf3 Nc6 Bb5",
         "e4 e5 Nf3 Nc6 Bc4",
         "e4 e5 Nf3 Nc6 d4",
@@ -156,98 +145,29 @@ object OpeningBook {
         "f4"
     )
 
-    private val firstMoveWhitelist = setOf(
+    private val firstMoves = setOf(
         "e4", "d4", "Nf3", "c4", "g3", "b3", "f4",
         "Nc3", "e3", "d3", "c3", "b4", "g4"
     )
 
+    /**
+     * Returns true ONLY if the entire sequence from ply 1 is still inside a
+     * known opening line prefix (contiguous book; stops permanently once off-book).
+     */
     fun isBookMove(sanMovesUpToPly: List<String>): Boolean {
         if (sanMovesUpToPly.isEmpty()) return false
-        val first = sanMovesUpToPly.first()
-        if (first !in firstMoveWhitelist) return false
+        if (sanMovesUpToPly.first() !in firstMoves) return false
+        if (sanMovesUpToPly.size > 10) return false
 
-        if (sanMovesUpToPly.size <= 10) {
-            val joined = sanMovesUpToPly.joinToString(" ")
-            if (prefixes.any { prefix ->
-                    prefix == joined ||
-                            prefix.startsWith("$joined ") ||
-                            joined.startsWith("$prefix ")
-                }
-            ) {
-                return true
-            }
+        val joined = sanMovesUpToPly.joinToString(" ")
+        return lines.any { line ->
+            line == joined || line.startsWith("$joined ")
         }
-        return sanMovesUpToPly.size <= 3
     }
 }
 
 // ─────────────────────────────────────────────────────────────
-//  MOVE CLASSIFICATION
-// ─────────────────────────────────────────────────────────────
-
-object MoveClassifier {
-
-    private const val BEST_MAX = 0.005
-    private const val EXCELLENT_MAX = 0.02
-    private const val GOOD_MAX = 0.05
-    private const val INACCURACY_MAX = 0.10
-    private const val MISTAKE_MAX = 0.20
-
-    private fun generosityForRating(rating: Int?): Double {
-        return when {
-            rating == null -> 1.0
-            rating < 1000 -> 1.35
-            rating < 1300 -> 1.22
-            rating < 1600 -> 1.12
-            rating < 2000 -> 1.04
-            else -> 1.0
-        }
-    }
-
-    fun classify(
-        evalBeforeCp: Int?,
-        evalAfterCp: Int?,
-        isBestMove: Boolean,
-        isBookMove: Boolean = false,
-        isMissCandidate: Boolean = false,
-        rating: Int? = null
-    ): MoveClassification {
-        if (isBookMove) return MoveClassification.BOOK
-        if (isBestMove) {
-            val epLoss = WinProbability.loss(evalBeforeCp ?: 0, evalAfterCp ?: 0)
-            return if (epLoss <= BEST_MAX * generosityForRating(rating)) {
-                MoveClassification.BEST
-            } else {
-                MoveClassification.EXCELLENT
-            }
-        }
-        if (isMissCandidate) return MoveClassification.MISS
-
-        val cpBefore = evalBeforeCp ?: return MoveClassification.GOOD
-        val cpAfter = evalAfterCp ?: return MoveClassification.GOOD
-
-        val epLoss = WinProbability.loss(cpBefore, cpAfter)
-        val g = generosityForRating(rating)
-
-        return when {
-            epLoss <= 0.0 -> MoveClassification.BEST
-            epLoss <= EXCELLENT_MAX * g -> MoveClassification.EXCELLENT
-            epLoss <= GOOD_MAX * g -> MoveClassification.GOOD
-            epLoss <= INACCURACY_MAX * g -> MoveClassification.INACCURACY
-            epLoss <= MISTAKE_MAX * g -> MoveClassification.MISTAKE
-            else -> MoveClassification.BLUNDER
-        }
-    }
-
-    fun classifyLichess(
-        evalBeforeCp: Int,
-        evalAfterCp: Int,
-        isBestMove: Boolean
-    ): MoveClassification = classify(evalBeforeCp, evalAfterCp, isBestMove)
-}
-
-// ─────────────────────────────────────────────────────────────
-//  ACCURACY FORMULA
+//  ACCURACY (Lichess / CAPS2 exponential curve)
 // ─────────────────────────────────────────────────────────────
 
 object AccuracyCalculator {
@@ -291,6 +211,35 @@ object AccuracyCalculator {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  GAME RATING ESTIMATOR (Chess.com-style performance Elo)
+// ─────────────────────────────────────────────────────────────
+
+object RatingEstimator {
+
+    fun estimate(
+        accuracy: Double,
+        counts: Map<MoveClassification, Int>,
+        won: Boolean,
+        lost: Boolean
+    ): Int {
+        val blunders = counts[MoveClassification.BLUNDER] ?: 0
+        val mistakes = counts[MoveClassification.MISTAKE] ?: 0
+        val misses = counts[MoveClassification.MISS] ?: 0
+        val inaccuracies = counts[MoveClassification.INACCURACY] ?: 0
+
+        val base = 380.0 + (accuracy - 50.0) * 26.0
+        val penalty = blunders * 170.0 + mistakes * 80.0 +
+                misses * 110.0 + inaccuracies * 20.0
+        val resultBonus = when {
+            won -> 350.0
+            lost -> -80.0
+            else -> 0.0
+        }
+        return (base - penalty + resultBonus).roundToInt().coerceIn(400, 2800)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
 //  PGN PARSING
 // ─────────────────────────────────────────────────────────────
 
@@ -307,9 +256,9 @@ object PgnParser {
         val movesSan: List<String>
     )
 
-    fun parse(pgn: String, tempDir: File? = null): ParsedGame {
-        val dir = tempDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
-        val tempFile = File.createTempFile("chesslens_", ".pgn", dir)
+    fun parse(pgn: String, tempDir: JavaFile? = null): ParsedGame {
+        val dir = tempDir ?: JavaFile(System.getProperty("java.io.tmpdir") ?: ".")
+        val tempFile = JavaFile.createTempFile("chesslens_", ".pgn", dir)
         try {
             tempFile.writeText(pgn)
 
@@ -417,10 +366,6 @@ object FenUtils {
     fun pieceValue(piece: Piece): Int =
         if (piece == Piece.NONE) 0 else pieceValue(piece.pieceType)
 
-    /**
-     * Self-contained 8x8 attack check (chesslib's Board does not expose a
-     * public isSquareAttacked(Square, Side) method in 1.3.7).
-     */
     fun isSquareAttackedBy(board: Board, square: Square, bySide: Side): Boolean {
         if (square == Square.NONE) return false
 
@@ -472,17 +417,23 @@ object FenUtils {
     }
 
     private fun isPathClear(board: Board, fromFile: Int, fromRank: Int, df: Int, dr: Int): Boolean {
-        val stepFile = Integer.signum(df)
-        val stepRank = Integer.signum(dr)
+        val stepFile = when {
+            df > 0 -> 1
+            df < 0 -> -1
+            else -> 0
+        }
+        val stepRank = when {
+            dr > 0 -> 1
+            dr < 0 -> -1
+            else -> 0
+        }
         var f = fromFile + stepFile
         var r = fromRank + stepRank
         val endFile = fromFile + df
         val endRank = fromRank + dr
         while (f != endFile || r != endRank) {
-            val sq = Square.encode(
-                com.github.bhlangonijr.chesslib.Rank.allRanks[r],
-                com.github.bhlangonijr.chesslib.File.allFiles[f]
-            )
+            if (f !in 0..7 || r !in 0..7) return false
+            val sq = Square.encode(Rank.allRanks[r], File.allFiles[f])
             if (board.getPiece(sq) != Piece.NONE) return false
             f += stepFile
             r += stepRank

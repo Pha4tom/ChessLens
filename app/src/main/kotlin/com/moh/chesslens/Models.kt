@@ -2,10 +2,6 @@ package com.moh.chesslens
 
 import androidx.compose.ui.graphics.Color
 
-// ─────────────────────────────────────────────────────────────
-//  ENUMS
-// ─────────────────────────────────────────────────────────────
-
 enum class Platform(val label: String) {
     CHESS_COM("Chess.com"),
     LICHESS("Lichess"),
@@ -32,30 +28,27 @@ enum class MoveClassification(
 ) {
     BRILLIANT("Brilliant", "!!", Color(0xFF1BACA6), 0),
     GREAT("Great", "!", Color(0xFF5C8BB0), 1),
-    BEST("Best", "★", Color(0xFF81B64C), 2),
-    EXCELLENT("Excellent", "✓", Color(0xFF96BC4B), 3),
-    GOOD("Good", "✓", Color(0xFF97B2A0), 4),
-    BOOK("Book", "📖", Color(0xFFD5A47D), 5),
-    INACCURACY("Inaccuracy", "?!", Color(0xFFF7C631), 6),
-    MISTAKE("Mistake", "?", Color(0xFFE58E26), 7),
-    MISS("Miss", "✕", Color(0xFFFF7769), 8),
-    BLUNDER("Blunder", "??", Color(0xFFFA412D), 9);
+    TRICKY("Tricky", "!?", Color(0xFF8A64D6), 2),
+    BOOK("Book", "📖", Color(0xFFD5A47D), 3),
+    BEST("Best", "★", Color(0xFF81B64C), 4),
+    EXCELLENT("Excellent", "✓", Color(0xFF96BC4B), 5),
+    GOOD("Good", "✓", Color(0xFF97B2A0), 6),
+    INACCURACY("Inaccuracy", "?!", Color(0xFFF7C631), 7),
+    MISTAKE("Mistake", "?", Color(0xFFE58E26), 8),
+    MISS("Miss", "✕", Color(0xFFFF7769), 9),
+    BLUNDER("Blunder", "??", Color(0xFFFA412D), 10);
 
     companion object {
         val suboptimal: List<MoveClassification> =
             listOf(INACCURACY, MISTAKE, MISS, BLUNDER)
 
-        /** Ordered list for the Chess.com-style report table */
+        /** Exact Chess.com Game Review row order (11 rows) */
         val reportOrder: List<MoveClassification> = listOf(
-            BRILLIANT, GREAT, BEST, EXCELLENT, GOOD, BOOK,
-            INACCURACY, MISTAKE, MISS, BLUNDER
+            BRILLIANT, GREAT, TRICKY, BOOK, BEST, EXCELLENT,
+            GOOD, INACCURACY, MISTAKE, MISS, BLUNDER
         )
     }
 }
-
-// ─────────────────────────────────────────────────────────────
-//  CORE GAME MODEL
-// ─────────────────────────────────────────────────────────────
 
 data class ChessGame(
     val id: Long = 0,
@@ -72,10 +65,6 @@ data class ChessGame(
     val moves: List<String> = emptyList(),
     val analysis: PlayerReport? = null
 )
-
-// ─────────────────────────────────────────────────────────────
-//  MOVE-BY-MOVE ANALYSIS
-// ─────────────────────────────────────────────────────────────
 
 data class MoveAnalysis(
     val ply: Int,
@@ -99,14 +88,11 @@ data class MoveAnalysis(
     val isBestMove: Boolean = false
 )
 
-// ─────────────────────────────────────────────────────────────
-//  PLAYER / GAME REPORT
-// ─────────────────────────────────────────────────────────────
-
 data class PlayerReport(
     val playerName: String,
     val color: String,
     val rating: Int? = null,
+    val gameRating: Int? = null,
     val accuracy: Double = 0.0,
     val acpl: Double = 0.0,
     val moveCount: Int = 0,
@@ -121,10 +107,6 @@ data class EvalPoint(
     val mateIn: Int? = null,
     val winProbWhite: Double = 0.5
 )
-
-// ─────────────────────────────────────────────────────────────
-//  TRAINING / INSIGHTS
-// ─────────────────────────────────────────────────────────────
 
 data class Weakness(
     val category: String,
