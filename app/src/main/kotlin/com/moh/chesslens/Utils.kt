@@ -50,15 +50,26 @@ object Formatters {
 object WinProbability {
     const val K_CLASS = 0.00368208
     const val K_ACC = 0.0030
+    private const val K_MIN = 0.0030
+    private const val K_MAX = 0.0042
+    private const val ELO_MIN = 400.0
+    private const val ELO_MAX = 2600.0
+
+    fun kForRating(rating: Int?): Double {
+        if (rating == null || rating <= 0) return K_CLASS
+        val t = ((rating - ELO_MIN) / (ELO_MAX - ELO_MIN)).coerceIn(0.0, 1.0)
+        return K_MIN + t * (K_MAX - K_MIN)
+    }
 
     fun fromEvalClass(cp: Int): Double {
         val c = cp.coerceIn(-4000, 4000)
         return 1.0 / (1.0 + exp(-K_CLASS * c))
     }
 
-    fun fromEvalClass(cp: Int?, mateIn: Int?): Double {
+    fun fromEvalClass(cp: Int?, mateIn: Int?, rating: Int? = null): Double {
         if (mateIn != null) return if (mateIn > 0) 1.0 else 0.0
-        return fromEvalClass(cp ?: 0)
+        val c = (cp ?: 0).coerceIn(-4000, 4000)
+        return 1.0 / (1.0 + exp(-kForRating(rating) * c))
     }
 
     fun fromEvalAcc(cp: Int): Double {
@@ -73,7 +84,7 @@ object WinProbability {
 
     fun fromEval(cp: Int): Double = fromEvalClass(cp)
     fun fromEval(cp: Int?, mateIn: Int?): Double = fromEvalClass(cp, mateIn)
-    fun fromEval(cp: Int?, mateIn: Int?, rating: Int?): Double = fromEvalClass(cp, mateIn)
+    fun fromEval(cp: Int?, mateIn: Int?, rating: Int?): Double = fromEvalClass(cp, mateIn, rating)
 
     fun loss(beforeCp: Int, afterCp: Int): Double =
         max(0.0, fromEvalClass(beforeCp) - fromEvalClass(afterCp))
@@ -251,12 +262,14 @@ object AccuracyCalculator {
         return (100.0 * base.pow(4.5)).coerceIn(0.0, 100.0)
     }
 
+    private const val EXP_SCALE = 103.1668
+    private const val EXP_DECAY = 0.04354
+    private const val EXP_OFFSET = 3.1669
+
     fun perMoveFromLoss(loss: Double): Double {
         val dropPct = max(0.0, loss * 100.0)
         if (dropPct <= 0.0) return 100.0
-        if (dropPct >= 46.5) return 0.0
-        val base = 1.0 - (dropPct / 46.5)
-        return (100.0 * base.pow(4.5)).coerceIn(0.0, 100.0)
+        return (EXP_SCALE * exp(-EXP_DECAY * dropPct) - EXP_OFFSET).coerceIn(0.0, 100.0)
     }
 
     fun perMove(evalBeforeCp: Int, evalAfterCp: Int, rating: Int? = null): Double {
@@ -300,9 +313,9 @@ object AccuracyCalculator {
 }
 
 object MoveClassifier {
-    const val T_EXCELLENT = 0.034
+    const val T_EXCELLENT = 0.020
     const val T_GOOD = 0.050
-    const val T_INACCURACY = 0.095
+    const val T_INACCURACY = 0.100
     const val T_MISTAKE = 0.200
 
     fun classify(

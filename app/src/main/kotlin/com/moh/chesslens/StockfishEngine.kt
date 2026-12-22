@@ -9,6 +9,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.github.bhlangonijr.chesslib.Board
 import com.github.bhlangonijr.chesslib.Piece
+import com.github.bhlangonijr.chesslib.PieceType
 import com.github.bhlangonijr.chesslib.Side
 import com.github.bhlangonijr.chesslib.Square
 import com.github.bhlangonijr.chesslib.move.MoveList
@@ -562,7 +563,14 @@ class StockfishEngine(
                 val ply = idx + 1
                 val fenBefore = board.fen
                 val legalCount = try { board.legalMoves().size } catch (_: Exception) { 2 }
-                val uci = move.from.toString().lowercase(Locale.US) + move.to.toString().lowercase(Locale.US)
+                val promo = when (move.promotion.takeIf { it != Piece.NONE }?.pieceType) {
+                    PieceType.KNIGHT -> "n"
+                    PieceType.BISHOP -> "b"
+                    PieceType.ROOK -> "r"
+                    PieceType.QUEEN -> "q"
+                    else -> ""
+                }
+                val uci = move.from.toString().lowercase(Locale.US) + move.to.toString().lowercase(Locale.US) + promo
                 try { board.doMove(move) } catch (_: Exception) { return@forEachIndexed }
                 val fenAfter = board.fen
                 val san = sanMoves.getOrElse(idx) { uci }
@@ -831,55 +839,54 @@ class StockfishEngine(
                 afterBoard.legalMoves().any { m -> m.to == step.toSq && afterBoard.getPiece(m.from).pieceSide == opponent }
             } catch (_: Exception) { false }
 
-            val sacrificeConfirmed = movedValue >= 2 && try {
+            val prevOppEvalAfterMover = if (analyses.size >= 2) analyses[analyses.size - 2].evalAfterCp else null
+
+            val sacrificeConfirmed = movedValue >= 2 && after.bestMoveUci.length >= 4 && try {
                 val afterBoard = Board().apply { loadFromFen(step.fenAfter) }
-                val toLower = step.toSq.toString().lowercase(Locale.US)
-                val pvCaptures = after.bestMoveUci.endsWith(toLower) && after.bestMoveUci.length >= 4
-                val matDelta = FenUtils.materialBalance(afterBoard) - FenUtils.materialBalance(beforeBoard)
                 val moverSide = FenUtils.sideToMove(step.fenBefore)
-                val deltaForMover = if (moverSide == Side.WHITE) matDelta else -matDelta
-                pvCaptures && deltaForMover <= -2
+                val capturedOnMove = beforeBoard.getPiece(step.toSq)
+                val captureMove = afterBoard.legalMoves().firstOrNull {
+                    it.from.toString().equals(after.bestMoveUci.substring(0, 2), ignoreCase = true) &&
+                        it.to.toString().equals(after.bestMoveUci.substring(2, 4), ignoreCase = true)
+                }
+                if (captureMove != null && captureMove.to == step.toSq) {
+                    val afterReply = Board().apply { loadFromFen(step.fenAfter) }
+                    val baseMat = FenUtils.materialBalance(beforeBoard)
+                    afterReply.doMove(captureMove)
+                    val postReplyMat = FenUtils.materialBalance(afterReply)
+                    val netDelta = if (moverSide == Side.WHITE) postReplyMat - baseMat else baseMat - postReplyMat
+                    netDelta <= -2 && FenUtils.pieceValue(capturedOnMove) < movedValue
+                } else false
             } catch (_: Exception) { false }
 
+            val swungToDraw = prevOppEvalAfterMover != null && prevOppEvalAfterMover <= -150 && evalAfterMover >= -40
+            val swungToWin = prevOppEvalAfterMover != null && prevOppEvalAfterMover in -70..90 && evalAfterMover >= 185
             val epAfterMover = (epPv1 - lossClass).coerceIn(0.0, 1.0)
             val gap = if (epPv2 != null) max(0.0, epPv1 - epPv2) else 0.0
+            val onlyGoodMove = gap >= 0.12 && epPv1 < 0.92
+            val stillWinningFloor = 0.70
 
             val classification = when {
                 isBook -> MoveClassification.BOOK
                 mateAfterMover != null && mateAfterMover >= 0 -> MoveClassification.BEST
                 isForced -> MoveClassification.BEST
                 isBest && sacrificeConfirmed && epAfterMover >= 0.40 && epPv1 < 0.90 &&
-                        evalBeforeMover < 500 && step.legalCount > 1 -> MoveClassification.BRILLIANT
-                isBest && (
-                    (gap >= 0.12 && epPv1 < 0.92) ||
-                    (evalBeforeMover <= -150 && evalAfterMover >= -40) ||
-                    (evalBeforeMover in -70..90 && evalAfterMover >= 185)
-                ) -> MoveClassification.GREAT
+                    evalBeforeMover < 500 && step.legalCount > 1 -> MoveClassification.BRILLIANT
+                isBest && (onlyGoodMove || swungToDraw || swungToWin) -> MoveClassification.GREAT
                 isBest -> MoveClassification.BEST
                 else -> {
                     val missedMate = mateBefore != null && mateBefore > 0 && (mateAfterMover == null || mateAfterMover <= 0)
                     val failedToPunish = prevOpponentLossClass >= 0.08 && epPv1 >= 0.55 && lossClass >= 0.08
-                    val bigMiss = evalBeforeMover >= 160 && evalAfterMover <= 80 && lossClass >= 0.08
                     val winDropMiss = epPv1 >= 0.70 && epPlayed < 0.55 && lossClass >= 0.12
-                    if (missedMate || failedToPunish || bigMiss || winDropMiss) {
-                        MoveClassification.MISS
-                    } else if (lossClass in 0.05..0.10 && sacrificeConfirmed && evalAfterMover >= -80) {
-                        MoveClassification.TRICKY
-                    } else {
-                        when {
-                            lossClass <= 0.034 -> MoveClassification.EXCELLENT
-                            lossClass <= 0.050 -> MoveClassification.GOOD
-                            lossClass <= 0.095 -> MoveClassification.INACCURACY
-                            lossClass <= 0.200 -> MoveClassification.MISTAKE
-                            else -> {
-    // Chess.com pattern: if you were already winning and stay winning, it's a Mistake not Blunder
-    if (epPv1 >= 0.55 && epPlayed >= 0.35) {
-        MoveClassification.MISTAKE
-    } else {
-        MoveClassification.BLUNDER
-    }
-}
-                        }
+                    when {
+                        missedMate || failedToPunish || winDropMiss -> MoveClassification.MISS
+                        lossClass in MoveClassifier.T_GOOD..MoveClassifier.T_INACCURACY && sacrificeConfirmed && evalAfterMover >= -80 -> MoveClassification.TRICKY
+                        lossClass <= MoveClassifier.T_EXCELLENT -> MoveClassification.EXCELLENT
+                        lossClass <= MoveClassifier.T_GOOD -> MoveClassification.GOOD
+                        lossClass <= MoveClassifier.T_INACCURACY -> MoveClassification.INACCURACY
+                        lossClass <= MoveClassifier.T_MISTAKE -> MoveClassification.MISTAKE
+                        epPlayed >= stillWinningFloor -> MoveClassification.MISTAKE
+                        else -> MoveClassification.BLUNDER
                     }
                 }
             }

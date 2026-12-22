@@ -4,12 +4,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,10 +34,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+
+private const val START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+private val LIGHT_SQUARE = Color(0xFFEBECD0)
+private val DARK_SQUARE = Color(0xFF739552)
+private val HIGHLIGHT_TINT = Color(0xFFF7E45E).copy(alpha = 0.52f)
+private val BEST_ARROW_COLOR = Color(0xFF56B14C).copy(alpha = 0.85f)
+private val GRAPH_WHITE_AREA = Color(0xFFE6DAC0)
+private val GRAPH_BLACK_AREA = Color(0xFF261E30)
+private const val PIECE_FILL_FRACTION = 0.88f
+private const val BADGE_SIZE_FRACTION = 0.42f
+private const val ARROW_SHAFT_FRACTION = 0.22f
+private const val ARROW_HEAD_LENGTH_FRACTION = 0.48f
+private const val ARROW_HEAD_WIDTH_FRACTION = 0.44f
+private const val ARROW_START_INSET_FRACTION = 0.24f
+private const val NUMBER_ANIM_DURATION_MS = 800
 
 object ChessLensIcons {
     val Home: ImageVector by lazy {
@@ -235,7 +253,11 @@ fun AnimatedNumberText(
     fontSize: Int = 24,
     fontWeight: FontWeight = FontWeight.Bold
 ) {
-    val animated by animateFloatAsState(targetValue = target, animationSpec = tween(800), label = "number_anim")
+    val animated by animateFloatAsState(
+        targetValue = target,
+        animationSpec = tween(NUMBER_ANIM_DURATION_MS),
+        label = "number_anim"
+    )
     Text(format(animated), modifier = modifier, color = color, fontSize = fontSize.sp, fontWeight = fontWeight)
 }
 
@@ -279,16 +301,18 @@ fun EvalGraph(
                 val whiteArea = Path().apply {
                     moveTo(0f, midY)
                     coords.forEach { o -> lineTo(o.x, if (o.y <= midY) o.y else midY) }
-                    lineTo(w, midY); close()
+                    lineTo(w, midY)
+                    close()
                 }
-                drawPath(whiteArea, Color(0xFFE6DAC0))
+                drawPath(whiteArea, GRAPH_WHITE_AREA)
 
                 val blackArea = Path().apply {
                     moveTo(0f, midY)
                     coords.forEach { o -> lineTo(o.x, if (o.y >= midY) o.y else midY) }
-                    lineTo(w, midY); close()
+                    lineTo(w, midY)
+                    close()
                 }
-                drawPath(blackArea, Color(0xFF261E30))
+                drawPath(blackArea, GRAPH_BLACK_AREA)
 
                 drawLine(
                     color = ChessLensTheme.Outline,
@@ -303,7 +327,8 @@ fun EvalGraph(
                     coords.drop(1).forEach { o -> lineTo(o.x, o.y) }
                 }
                 drawPath(
-                    linePath, ChessLensTheme.Purple,
+                    linePath,
+                    ChessLensTheme.Purple,
                     style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
@@ -342,10 +367,22 @@ fun AccuracyReportHeader(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(whiteName, color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold,
-                fontSize = 15.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
-            Text(blackName, color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold,
-                fontSize = 15.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+            Text(
+                whiteName,
+                color = ChessLensTheme.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Start
+            )
+            Text(
+                blackName,
+                color = ChessLensTheme.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End
+            )
         }
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -359,8 +396,13 @@ fun AccuracyReportHeader(
                     )
                 }
             }
-            Text("Accuracy", color = ChessLensTheme.TextSecondary, fontSize = 13.sp,
-                fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 10.dp))
+            Text(
+                "Accuracy",
+                color = ChessLensTheme.TextSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 10.dp)
+            )
             Surface(color = ChessLensTheme.SurfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
                 Column(modifier = Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AnimatedNumberText(
@@ -424,15 +466,30 @@ fun ClassificationBreakdownTable(
             Box(Modifier.fillMaxWidth().height(1.dp).background(ChessLensTheme.Outline.copy(alpha = 0.6f)))
             Spacer(Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(whiteGameRating?.toString() ?: "—", color = ChessLensTheme.TextPrimary,
-                    fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f))
-                Text("Game Rating", color = ChessLensTheme.TextSecondary,
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1.8f))
-                Text(blackGameRating?.toString() ?: "—", color = ChessLensTheme.TextPrimary,
-                    fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f))
+                Text(
+                    whiteGameRating?.toString() ?: "—",
+                    color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "Game Rating",
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1.8f)
+                )
+                Text(
+                    blackGameRating?.toString() ?: "—",
+                    color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -497,10 +554,20 @@ fun RatingProgressCard(
                     Text(currentRating.toString(), color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("Today", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
                 }
-                Text(mid1.toString(), color = ChessLensTheme.TextSecondary, fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
-                Text(mid2.toString(), color = ChessLensTheme.TextSecondary, fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
+                Text(
+                    mid1.toString(),
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+                Text(
+                    mid2.toString(),
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
                 Column(horizontalAlignment = Alignment.End) {
                     Text(targetRating.toString(), color = ChessLensTheme.Gold, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                     Text("Goal", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
@@ -510,66 +577,153 @@ fun RatingProgressCard(
     }
 }
 
-private const val START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-
 @Composable
 fun ChessBoard(
     fen: String = START_FEN,
     lastMoveUci: String? = null,
+    bestMoveUci: String? = null,
+    classification: MoveClassification? = null,
     flipped: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val boardMatrix: Array<Array<Char?>> = remember(fen) { parseFenToBoard(fen) }
-    val lightSquare = Color(0xFFEBECD0)
-    val darkSquare = Color(0xFF739552)
-    val highlightColor = Color(0xFFF7C631).copy(alpha = 0.50f)
-
+    val boardMatrix = remember(fen) { parseFenToBoard(fen) }
     val fromSq = lastMoveUci?.take(2)?.lowercase()
     val toSq = lastMoveUci?.drop(2)?.take(2)?.lowercase()
+    val showBestArrow = !bestMoveUci.isNullOrBlank() &&
+        bestMoveUci.length >= 4 &&
+        !bestMoveUci.take(4).equals(lastMoveUci?.take(4), ignoreCase = true) &&
+        classification != MoveClassification.BOOK &&
+        classification != MoveClassification.UNANALYZED
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(12.dp))
             .border(1.5.dp, ChessLensTheme.Outline, RoundedCornerShape(12.dp))
     ) {
-        for (row in 0 until 8) {
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                for (col in 0 until 8) {
-                    val actualRow = if (flipped) 7 - row else row
-                    val actualCol = if (flipped) 7 - col else col
-                    val fileChar = ('a' + actualCol)
-                    val rankNum = 8 - actualRow
-                    val squareName = "$fileChar$rankNum"
-                    val isLight = (actualRow + actualCol) % 2 == 0
-                    val baseColor = if (isLight) lightSquare else darkSquare
-                    val isHighlighted = squareName == fromSq || squareName == toSq
+        val squareSize = maxWidth / 8f
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(if (isHighlighted) highlightColor else baseColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val piece: Char? = boardMatrix[actualRow][actualCol]
-                        if (piece != null) {
-                            val glyph = pieceToSolidUnicode(piece)
-                            val isWhite = piece in 'A'..'Z'
-                            if (isWhite) {
-                                Text(glyph, fontSize = 30.sp, color = Color(0xFF1B1B22), fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
-                                Text(glyph, fontSize = 25.sp, color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                            } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            for (row in 0 until 8) {
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    for (col in 0 until 8) {
+                        val actualRow = if (flipped) 7 - row else row
+                        val actualCol = if (flipped) 7 - col else col
+                        val fileChar = ('a' + actualCol)
+                        val rankNum = 8 - actualRow
+                        val squareName = "$fileChar$rankNum"
+                        val isLight = (actualRow + actualCol) % 2 == 0
+                        val baseColor = if (isLight) LIGHT_SQUARE else DARK_SQUARE
+                        val coordColor = if (isLight) DARK_SQUARE else LIGHT_SQUARE
+                        val isHighlighted = squareName == fromSq || squareName == toSq
+                        val squareColor = if (isHighlighted) HIGHLIGHT_TINT.compositeOver(baseColor) else baseColor
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(squareColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val piece = boardMatrix[actualRow][actualCol]
+                            if (piece != null) {
+                                val resId = pieceDrawableRes(piece)
+                                if (resId != 0) {
+                                    Image(
+                                        painter = painterResource(resId),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(PIECE_FILL_FRACTION)
+                                    )
+                                }
+                            }
+                            if (col == 0) {
                                 Text(
-                                    glyph, fontSize = 28.sp, color = Color(0xFF16161C),
-                                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                                    style = TextStyle(shadow = Shadow(Color.White.copy(alpha = 0.35f), Offset(0f, 1.5f), 2f))
+                                    text = rankNum.toString(),
+                                    color = coordColor,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(start = 2.dp, top = 1.dp)
+                                )
+                            }
+                            if (row == 7) {
+                                Text(
+                                    text = fileChar.toString(),
+                                    color = coordColor,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 2.dp, bottom = 1.dp)
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
+
+        if (showBestArrow) {
+            val start = uciToSquareCenter(bestMoveUci!!.substring(0, 2), flipped)
+            val end = uciToSquareCenter(bestMoveUci.substring(2, 4), flipped)
+            if (start != null && end != null) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cellPx = size.width / 8f
+                    val rawStart = Offset((start.first + 0.5f) * cellPx, (start.second + 0.5f) * cellPx)
+                    val tip = Offset((end.first + 0.5f) * cellPx, (end.second + 0.5f) * cellPx)
+                    val angle = atan2(tip.y - rawStart.y, tip.x - rawStart.x)
+                    val inset = cellPx * ARROW_START_INSET_FRACTION
+                    val shaftStart = Offset(
+                        rawStart.x + cos(angle) * inset,
+                        rawStart.y + sin(angle) * inset
+                    )
+                    val headLen = cellPx * ARROW_HEAD_LENGTH_FRACTION
+                    val headHalfW = cellPx * ARROW_HEAD_WIDTH_FRACTION * 0.5f
+                    val shaftEnd = Offset(
+                        tip.x - cos(angle) * (headLen * 0.85f),
+                        tip.y - sin(angle) * (headLen * 0.85f)
+                    )
+                    val baseCenter = Offset(
+                        tip.x - cos(angle) * headLen,
+                        tip.y - sin(angle) * headLen
+                    )
+                    val perpX = -sin(angle)
+                    val perpY = cos(angle)
+                    val headPath = Path().apply {
+                        moveTo(tip.x, tip.y)
+                        lineTo(baseCenter.x + perpX * headHalfW, baseCenter.y + perpY * headHalfW)
+                        lineTo(baseCenter.x - perpX * headHalfW, baseCenter.y - perpY * headHalfW)
+                        close()
+                    }
+                    drawLine(
+                        color = BEST_ARROW_COLOR,
+                        start = shaftStart,
+                        end = shaftEnd,
+                        strokeWidth = cellPx * ARROW_SHAFT_FRACTION,
+                        cap = StrokeCap.Round
+                    )
+                    drawPath(headPath, BEST_ARROW_COLOR)
+                }
+            }
+        }
+
+        if (classification != null && classification != MoveClassification.UNANALYZED && toSq != null) {
+            val target = uciToSquareCenter(toSq, flipped)
+            if (target != null) {
+                val badgeSize = squareSize * BADGE_SIZE_FRACTION
+                val xOffset = squareSize * (target.first + 1f) - badgeSize * 0.78f
+                val yOffset = squareSize * target.second - badgeSize * 0.22f
+                ClassificationBadge(
+                    classification = classification,
+                    size = badgeSize,
+                    modifier = Modifier.offset(
+                        x = xOffset.coerceIn(0.dp, maxWidth - badgeSize),
+                        y = yOffset.coerceIn(0.dp, maxHeight - badgeSize)
+                    )
+                )
             }
         }
     }
@@ -583,18 +737,38 @@ private fun parseFenToBoard(fen: String): Array<Array<Char?>> {
         var c = 0
         for (ch in rankStrings[r]) {
             if (ch.isDigit()) c += ch.digitToInt()
-            else if (c < 8) { rows[r][c] = ch; c++ }
+            else if (c < 8) {
+                rows[r][c] = ch
+                c++
+            }
         }
     }
     return rows
 }
 
-private fun pieceToSolidUnicode(piece: Char): String = when (piece.uppercaseChar()) {
-    'K' -> "\u265A"
-    'Q' -> "\u265B"
-    'R' -> "\u265C"
-    'B' -> "\u265D"
-    'N' -> "\u265E"
-    'P' -> "\u265F"
-    else -> ""
+private fun uciToSquareCenter(sq: String, flipped: Boolean): Pair<Int, Int>? {
+    if (sq.length < 2) return null
+    val file = sq[0].lowercaseChar() - 'a'
+    val rank = sq[1].digitToIntOrNull() ?: return null
+    if (file !in 0..7 || rank !in 1..8) return null
+    val row = 8 - rank
+    val displayRow = if (flipped) 7 - row else row
+    val displayCol = if (flipped) 7 - file else file
+    return displayCol to displayRow
+}
+
+private fun pieceDrawableRes(piece: Char): Int = when (piece) {
+    'K' -> R.drawable.piece_wk
+    'Q' -> R.drawable.piece_wq
+    'R' -> R.drawable.piece_wr
+    'B' -> R.drawable.piece_wb
+    'N' -> R.drawable.piece_wn
+    'P' -> R.drawable.piece_wp
+    'k' -> R.drawable.piece_bk
+    'q' -> R.drawable.piece_bq
+    'r' -> R.drawable.piece_br
+    'b' -> R.drawable.piece_bb
+    'n' -> R.drawable.piece_bn
+    'p' -> R.drawable.piece_bp
+    else -> 0
 }

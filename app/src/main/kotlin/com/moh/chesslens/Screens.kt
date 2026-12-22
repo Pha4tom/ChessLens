@@ -733,7 +733,14 @@ fun ReviewScreen(
 
         if (showBoardSection) {
             Spacer(Modifier.height(8.dp))
-            ChessBoard(fen = currentFen, lastMoveUci = activeAnalysis?.uci, flipped = boardFlipped)
+            ChessBoard(
+    fen = currentFen,
+    lastMoveUci = activeAnalysis?.uci,
+    bestMoveUci = activeAnalysis?.bestMoveUci,
+    classification = activeAnalysis?.classification,
+    flipped = boardFlipped
+)
+
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
