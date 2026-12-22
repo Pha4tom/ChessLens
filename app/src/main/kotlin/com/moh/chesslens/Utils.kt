@@ -272,9 +272,10 @@ object AccuracyCalculator {
     }
 
     fun gameAccuracyForSide(allAnalyses: List<MoveAnalysis>, whiteSide: Boolean): Double {
-        if (allAnalyses.isEmpty()) return 100.0
+        if (allAnalyses.isEmpty()) return 0.0
         val sideMoves = allAnalyses.filter { (it.ply % 2 == 1) == whiteSide }
-        val counted = sideMoves.filter { !it.isBookMove && !it.isForcedMove }
+        if (sideMoves.none { it.isAnalyzed }) return 0.0
+        val counted = sideMoves.filter { it.isAnalyzed && !it.isBookMove && !it.isForcedMove }
         if (counted.isEmpty()) return 100.0
 
         val floor = 5.0
@@ -290,9 +291,10 @@ object AccuracyCalculator {
     }
 
     fun acpl(moves: List<MoveAnalysis>): Double {
-        val counted = moves.filter { !it.isBookMove && !it.isForcedMove }
-        val source = if (counted.isNotEmpty()) counted else moves
-        if (source.isEmpty()) return 0.0
+        val analyzed = moves.filter { it.isAnalyzed }
+        if (analyzed.isEmpty()) return 0.0
+        val counted = analyzed.filter { !it.isBookMove && !it.isForcedMove }
+        val source = if (counted.isNotEmpty()) counted else analyzed
         return source.map { it.cpLoss.coerceIn(0, 1000).toDouble() }.average()
     }
 }
@@ -531,7 +533,7 @@ object EvalGraphUtils {
     fun toWhitePerspective(analyses: List<MoveAnalysis>, smoothingWindow: Int = 1): List<EvalPoint> {
         if (analyses.isEmpty()) return emptyList()
         val raw = mutableListOf<EvalPoint>()
-        raw.add(EvalPoint(ply = 0, evalCp = 20, mateIn = null, winProbWhite = WinProbability.fromEval(20)))
+       raw.add(EvalPoint(ply = 0, evalCp = 0, mateIn = null, winProbWhite = 0.5))
         analyses.sortedBy { it.ply }.forEach { a ->
             val cpMover = a.evalAfterCp ?: 0
             val side = FenUtils.sideToMove(a.fenBefore)

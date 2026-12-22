@@ -14,11 +14,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,9 +51,12 @@ private fun ChessLensApp() {
     val scope = rememberCoroutineScope()
     val db = remember { DatabaseHelper(context) }
     val api = remember { ChessApiClient(context) }
-    val engine = remember { StockfishEngine(context, db) }
 
-    DisposableEffect(Unit) { onDispose { engine.release() } }
+    LaunchedEffect(Unit) {
+        AnalysisManager.initialize(context.applicationContext, db)
+    }
+
+    val analysisState by AnalysisManager.state.collectAsState()
 
     var currentTab by remember { mutableStateOf(BottomTab.HOME) }
     var username by remember { mutableStateOf("") }
@@ -65,22 +66,60 @@ private fun ChessLensApp() {
 
     var games by remember { mutableStateOf<List<ChessGame>>(emptyList()) }
     var selectedGame by remember { mutableStateOf(MockData.sampleGame) }
-    var analyses by remember { mutableStateOf<List<MoveAnalysis>>(MockData.sampleAnalyses) }
-    var whiteReport by remember { mutableStateOf(MockData.buildReportForWhite(MockData.sampleAnalyses)) }
-    var blackReport by remember { mutableStateOf(MockData.buildReportForBlack(MockData.sampleAnalyses)) }
+    var analyses by remember { mutableStateOf<List<MoveAnalysis>>(emptyList()) }
+    var whiteReport by remember {
+        mutableStateOf(PlayerReport(playerName = "White", color = "white", gameRating = 0))
+    }
+    var blackReport by remember {
+        mutableStateOf(PlayerReport(playerName = "Black", color = "black", gameRating = 0))
+    }
 
-    var isAnalyzing by remember { mutableStateOf(false) }
     var analysisStatus by remember { mutableStateOf<String?>(null) }
-    var analysisProgress by remember { mutableStateOf(0f) }
-
+    var summaries by remember { mutableStateOf<Map<Long, GameSummary>>(emptyMap()) }
     var insightsSummary by remember { mutableStateOf(InsightsSummary()) }
 
+    val isAnalyzing = analysisState.isAnalyzing
+    val analysisProgress = analysisState.progress
+
+    LaunchedEffect(analysisState.status, analysisState.isAnalyzing) {
+        if (analysisState.status != null) analysisStatus = analysisState.status
+    }
+
+    fun refreshSummaries() {
+        scope.launch {
+            val computed = withContext(Dispatchers.IO) {
+                val result = HashMap<Long, GameSummary>()
+                try {
+                    val ids = db.getAllAnalyzedGameIds()
+                    for (id in ids) {
+                        val list = try { db.getMoveAnalyses(id) } catch (_: Exception) { emptyList() }
+                        if (list.isNotEmpty() && list.any { it.isAnalyzed }) {
+                            result[id] = GameSummary(
+                                whiteAccuracy = AccuracyCalculator.gameAccuracyForSide(list, true),
+                                blackAccuracy = AccuracyCalculator.gameAccuracyForSide(list, false),
+                                analyzedPlies = list.count { it.isAnalyzed }
+                            )
+                        }
+                    }
+                } catch (_: Exception) {}
+                result
+            }
+            summaries = computed
+        }
+    }
+
     fun recomputeInsights() {
-        val analyzed = analyses
+        val analyzed = analyses.filter { it.isAnalyzed }
         if (analyzed.isEmpty()) return
         val mistakes = analyzed.count { it.classification in MoveClassification.suboptimal }
-        val blunders = analyzed.count { it.classification == MoveClassification.BLUNDER || it.classification == MoveClassification.MISS }
-        val greats = analyzed.count { it.classification == MoveClassification.GREAT || it.classification == MoveClassification.BRILLIANT }
+        val blunders = analyzed.count {
+            it.classification == MoveClassification.BLUNDER ||
+                    it.classification == MoveClassification.MISS
+        }
+        val greats = analyzed.count {
+            it.classification == MoveClassification.GREAT ||
+                    it.classification == MoveClassification.BRILLIANT
+        }
         val avgLoss: Double = AccuracyCalculator.acpl(analyzed)
         val whiteAcc = whiteReport.accuracy
         val blackAcc = blackReport.accuracy
@@ -139,8 +178,9 @@ private fun ChessLensApp() {
 
     fun applyAnalyses(game: ChessGame, list: List<MoveAnalysis>) {
         analyses = list
-        val whiteMoves = list.filter { it.ply % 2 == 1 }
-        val blackMoves = list.filter { it.ply % 2 == 0 }
+        val analyzed = list.filter { it.isAnalyzed }
+        val whiteMoves = analyzed.filter { it.ply % 2 == 1 }
+        val blackMoves = analyzed.filter { it.ply % 2 == 0 }
 
         val whiteCounts = whiteMoves.groupingBy { it.classification }.eachCount()
         val blackCounts = blackMoves.groupingBy { it.classification }.eachCount()
@@ -153,11 +193,11 @@ private fun ChessLensApp() {
         val whiteLost = game.result == GameResult.BLACK_WIN
         val blackLost = game.result == GameResult.WHITE_WIN
 
-        val whiteGameRating = RatingEstimator.estimate(
+        val whiteGameRating = if (analyzed.isEmpty()) 0 else RatingEstimator.estimate(
             accuracy = whiteAcc, counts = whiteCounts, won = whiteWon, lost = whiteLost,
             opponentRating = game.blackRating, playerRating = game.whiteRating
         )
-        val blackGameRating = RatingEstimator.estimate(
+        val blackGameRating = if (analyzed.isEmpty()) 0 else RatingEstimator.estimate(
             accuracy = blackAcc, counts = blackCounts, won = blackWon, lost = blackLost,
             opponentRating = game.whiteRating, playerRating = game.blackRating
         )
@@ -165,45 +205,42 @@ private fun ChessLensApp() {
         whiteReport = PlayerReport(
             playerName = game.white.ifBlank { "White" }, color = "white",
             rating = game.whiteRating, gameRating = whiteGameRating,
-            accuracy = whiteAcc, acpl = AccuracyCalculator.acpl(whiteMoves),
+            accuracy = whiteAcc, acpl = AccuracyCalculator.acpl(list),
             moveCount = whiteMoves.size, classificationCounts = whiteCounts,
             evalGraph = EvalGraphUtils.toWhitePerspective(list), moveAnalyses = list
         )
         blackReport = PlayerReport(
             playerName = game.black.ifBlank { "Black" }, color = "black",
             rating = game.blackRating, gameRating = blackGameRating,
-            accuracy = blackAcc, acpl = AccuracyCalculator.acpl(blackMoves),
+            accuracy = blackAcc, acpl = AccuracyCalculator.acpl(list),
             moveCount = blackMoves.size, classificationCounts = blackCounts,
             evalGraph = EvalGraphUtils.toWhitePerspective(list), moveAnalyses = list
         )
-        recomputeInsights()
+        if (analyzed.isNotEmpty()) recomputeInsights()
     }
 
     fun openGameForReview(game: ChessGame) {
-        if (isAnalyzing) {
-            engine.cancelAnalysis()
-            isAnalyzing = false
+        if (AnalysisManager.state.value.isAnalyzing) {
+            AnalysisManager.cancel()
         }
         selectedGame = game
         analysisStatus = null
-        analysisProgress = 0f
 
         scope.launch {
-            val savedFromDb = if (game.id > 0) {
+            val saved = if (game.id > 0) {
                 withContext(Dispatchers.IO) {
                     try { db.getMoveAnalyses(game.id) } catch (_: Exception) { emptyList() }
                 }
             } else emptyList()
 
-            val finalAnalyses = when {
-                savedFromDb.isNotEmpty() -> {
-                    analysisStatus = "Loaded saved Stockfish review (${savedFromDb.size} plies)"
-                    savedFromDb
-                }
-                game.moves.isNotEmpty() || game.pgn.isNotBlank() -> api.buildProvisionalAnalyses(game).ifEmpty { MockData.sampleAnalyses }
-                else -> MockData.sampleAnalyses
+            val finalList = if (saved.isNotEmpty()) {
+                analysisStatus = "Loaded saved Stockfish review (${saved.size} plies)"
+                saved
+            } else {
+                analysisStatus = "Not analyzed yet — tap Start review"
+                api.buildPlaceholderAnalyses(game)
             }
-            applyAnalyses(game, finalAnalyses)
+            applyAnalyses(game, finalList)
             currentTab = BottomTab.REVIEW
         }
     }
@@ -217,6 +254,18 @@ private fun ChessLensApp() {
         if (saved.isNotEmpty()) {
             games = saved
             selectedGame = saved.first()
+        }
+        refreshSummaries()
+    }
+
+    LaunchedEffect(analysisState.completedVersion) {
+        val v = analysisState.completedVersion
+        if (v > 0) {
+            refreshSummaries()
+            if (analysisState.lastGameId == selectedGame.id) {
+                applyAnalyses(selectedGame, analysisState.lastResults)
+                analysisStatus = analysisState.status
+            }
         }
     }
 
@@ -236,6 +285,7 @@ private fun ChessLensApp() {
                     games = fresh
                     selectedGame = fresh.first()
                     statusMessage = "Loaded ${fresh.size} games from ${platform.label}"
+                    refreshSummaries()
                     currentTab = BottomTab.GAMES
                 } else {
                     statusMessage = "No games found for that username"
@@ -248,50 +298,9 @@ private fun ChessLensApp() {
     }
 
     fun runStockfishAnalysis(depth: Int) {
-        if (isAnalyzing) engine.cancelAnalysis()
         val gameToAnalyze = selectedGame
-        scope.launch {
-            isAnalyzing = true
-            analysisProgress = 0f
-            analysisStatus = if (depth <= 13) "Fast pass: depth 12, 220ms/position (MultiPV 3)…"
-            else "Fast pass (d12) + deep pass (d$depth/${if (depth >= 18) "900ms" else "600ms"}) on critical positions…"
-            try {
-                val results = engine.analyzeGame(
-                    game = gameToAnalyze, depth = depth,
-                    playerRating = gameToAnalyze.whiteRating ?: gameToAnalyze.blackRating,
-                    onProgress = { prog ->
-                        val fraction = if (prog.totalPlies > 0) prog.currentPly.toFloat() / prog.totalPlies.toFloat() else 0f
-                        scope.launch(Dispatchers.Main) {
-                            analysisProgress = fraction
-                            analysisStatus = "Move ${prog.currentPly}/${prog.totalPlies} • ${prog.latestMoveSan}"
-                        }
-                    }
-                )
-                if (results.isNotEmpty()) {
-                    if (gameToAnalyze.id > 0) {
-                        withContext(Dispatchers.IO) {
-                            try {
-                                db.saveMoveAnalyses(gameToAnalyze.id, results)
-                                db.markGameAnalyzed(gameToAnalyze.id)
-                            } catch (_: Exception) {}
-                        }
-                    }
-                    withContext(Dispatchers.Main) {
-                        applyAnalyses(gameToAnalyze, results)
-                        analysisProgress = 1f
-                        analysisStatus = "Done — analyzed ${results.size} plies (depth $depth)"
-                    }
-                } else {
-                    withContext(Dispatchers.Main) { analysisStatus = "No moves to analyze" }
-                }
-            } catch (_: CancellationException) {
-                withContext(Dispatchers.Main) { analysisStatus = "Analysis cancelled" }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) { analysisStatus = "Engine error: ${e.message ?: "unknown"}" }
-            } finally {
-                withContext(Dispatchers.Main) { isAnalyzing = false }
-            }
-        }
+        AnalysisManager.initialize(context.applicationContext, db)
+        AnalysisManager.startAnalysis(context.applicationContext, gameToAnalyze, depth)
     }
 
     Scaffold(
@@ -332,13 +341,17 @@ private fun ChessLensApp() {
                     onPgnSubmit = { rawPgn ->
                         scope.launch {
                             val parsedGame = api.parseManualPgn(rawPgn)
-                            db.insertGames(listOf(parsedGame))
+                            val ids = withContext(Dispatchers.IO) { db.insertGames(listOf(parsedGame)) }
+                            val saved = if (ids.isNotEmpty()) {
+                                withContext(Dispatchers.IO) { db.getGameById(ids.first()) }
+                                    ?: parsedGame.copy(id = ids.first())
+                            } else parsedGame
                             val fresh = db.getAllGames(50)
-                            games = if (fresh.isNotEmpty()) fresh else listOf(parsedGame)
-                            openGameForReview(games.first())
+                            games = if (fresh.isNotEmpty()) fresh else listOf(saved)
+                            openGameForReview(saved)
                         }
                     },
-                    onOpenSampleReview = { openGameForReview(MockData.sampleGame) },
+                    onOpenSampleReview = { openGameForReview(MockData.sampleGame.copy(id = 0)) },
                     onFetchGames = { fetchAndSave() },
                     onOpenInsights = { currentTab = BottomTab.INSIGHTS },
                     isLoading = isLoading,
@@ -347,6 +360,7 @@ private fun ChessLensApp() {
 
                 BottomTab.GAMES -> GamesListScreen(
                     games = games.ifEmpty { MockData.sampleGames },
+                    summaries = summaries,
                     playerName = username.ifBlank { "MohChess" },
                     onSelectGame = { game -> openGameForReview(game) },
                     onRefresh = { fetchAndSave() }
@@ -361,10 +375,7 @@ private fun ChessLensApp() {
                     analysisStatus = analysisStatus,
                     analysisProgress = analysisProgress,
                     onRunStockfish = { depth -> runStockfishAnalysis(depth) },
-                    onCancelStockfish = {
-                        engine.cancelAnalysis()
-                        isAnalyzing = false
-                    }
+                    onCancelStockfish = { AnalysisManager.cancel() }
                 )
 
                 BottomTab.INSIGHTS -> InsightsScreen(

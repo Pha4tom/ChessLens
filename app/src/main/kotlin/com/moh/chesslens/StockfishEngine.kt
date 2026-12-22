@@ -872,12 +872,13 @@ class StockfishEngine(
                             lossClass <= 0.095 -> MoveClassification.INACCURACY
                             lossClass <= 0.200 -> MoveClassification.MISTAKE
                             else -> {
-                                if (epPv1 >= 0.70 && epPlayed >= 0.50) {
-                                    MoveClassification.MISTAKE
-                                } else {
-                                    MoveClassification.BLUNDER
-                                }
-                            }
+    // Chess.com pattern: if you were already winning and stay winning, it's a Mistake not Blunder
+    if (epPv1 >= 0.55 && epPlayed >= 0.35) {
+        MoveClassification.MISTAKE
+    } else {
+        MoveClassification.BLUNDER
+    }
+}
                         }
                     }
                 }

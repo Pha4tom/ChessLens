@@ -314,6 +314,42 @@ class ChessApiClient(private val context: Context) {
         }
         return result
     }
+    fun buildPlaceholderAnalyses(game: ChessGame): List<MoveAnalysis> {
+    val sanMoves = game.moves.ifEmpty { PgnParser.extractMovesSafe(game.pgn) }
+    if (sanMoves.isEmpty()) return emptyList()
+
+    val result = mutableListOf<MoveAnalysis>()
+    val board = Board()
+    val moveList = try {
+        MoveList().apply { loadFromSan(sanMoves.joinToString(" ")) }
+    } catch (_: Exception) { null }
+
+    if (moveList != null && moveList.size == sanMoves.size) {
+        moveList.forEachIndexed { idx, move ->
+            val ply = idx + 1
+            val fenBefore = board.fen
+            val uci = move.from.toString().lowercase(Locale.US) +
+                    move.to.toString().lowercase(Locale.US)
+            try { board.doMove(move) } catch (_: Exception) { return@forEachIndexed }
+            val fenAfter = board.fen
+            val san = sanMoves.getOrElse(idx) { uci }
+            result.add(
+                MoveAnalysis(
+                    ply = ply,
+                    moveNumber = (ply + 1) / 2,
+                    san = san,
+                    uci = uci,
+                    fenBefore = fenBefore,
+                    fenAfter = fenAfter,
+                    classification = MoveClassification.UNANALYZED,
+                    accuracy = 0.0,
+                    isAnalyzed = false
+                )
+            )
+        }
+    }
+    return result
+}
 
     private fun httpGet(urlString: String, headers: Map<String, String>): String {
         val url = URL(urlString)

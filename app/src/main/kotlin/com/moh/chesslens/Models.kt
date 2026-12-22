@@ -37,7 +37,8 @@ enum class MoveClassification(
     INACCURACY("Inaccuracy", "?!", Color(0xFFFFC928), Color(0xFF1A1410), 7),
     MISTAKE("Mistake", "?", Color(0xFFF08A1C), Color(0xFF1A1410), 8),
     MISS("Miss", "✕", Color(0xFFFF6F61), Color.White, 9),
-    BLUNDER("Blunder", "??", Color(0xFFEE3E33), Color.White, 10);
+    BLUNDER("Blunder", "??", Color(0xFFEE3E33), Color.White, 10),
+    UNANALYZED("Unanalyzed", "–", Color(0xFF6B7280), Color.White, 11);
 
     companion object {
         val suboptimal: List<MoveClassification> =
@@ -87,7 +88,14 @@ data class MoveAnalysis(
     val accuracy: Double = 100.0,
     val isBestMove: Boolean = false,
     val isBookMove: Boolean = false,
-    val isForcedMove: Boolean = false
+    val isForcedMove: Boolean = false,
+    val isAnalyzed: Boolean = true
+)
+
+data class GameSummary(
+    val whiteAccuracy: Double,
+    val blackAccuracy: Double,
+    val analyzedPlies: Int
 )
 
 data class PlayerReport(

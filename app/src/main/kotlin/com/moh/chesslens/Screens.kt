@@ -321,8 +321,11 @@ fun HomeScreen(
 
 @Composable
 fun GamesListScreen(
-    games: List<ChessGame>, playerName: String,
-    onSelectGame: (ChessGame) -> Unit, onRefresh: () -> Unit
+    games: List<ChessGame>,
+    summaries: Map<Long, GameSummary> = emptyMap(),
+    playerName: String,
+    onSelectGame: (ChessGame) -> Unit,
+    onRefresh: () -> Unit
 ) {
     var filter by remember { mutableStateOf("All") }
     val filters = listOf("All", "Bullet", "Blitz", "Rapid")
@@ -415,7 +418,12 @@ fun GamesListScreen(
                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
             }
             items(dateGames.sortedByDescending { it.date }, key = { it.id }) { game ->
-                GameRowCard(game = game, playerName = playerName, onClick = { onSelectGame(game) })
+                GameRowCard(
+                    game = game,
+                    playerName = playerName,
+                    summary = summaries[game.id],
+                    onClick = { onSelectGame(game) }
+                )
             }
         }
         if (unknownGames.isNotEmpty()) {
@@ -425,7 +433,12 @@ fun GamesListScreen(
                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
             }
             items(unknownGames, key = { it.id }) { game ->
-                GameRowCard(game = game, playerName = playerName, onClick = { onSelectGame(game) })
+                GameRowCard(
+                    game = game,
+                    playerName = playerName,
+                    summary = summaries[game.id],
+                    onClick = { onSelectGame(game) }
+                )
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
@@ -485,7 +498,29 @@ private fun formatTimeControl(tc: String): String {
 }
 
 @Composable
-private fun GameRowCard(game: ChessGame, playerName: String, onClick: () -> Unit) {
+private fun AccuracyChip(label: String, acc: Double, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.75f))
+    ) {
+        Text(
+            text = "$label ${Formatters.accuracy(acc)}",
+            color = color,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun GameRowCard(
+    game: ChessGame,
+    playerName: String,
+    summary: GameSummary?,
+    onClick: () -> Unit
+) {
     val isPlayerWhite = game.white.equals(playerName, ignoreCase = true)
     val isPlayerBlack = game.black.equals(playerName, ignoreCase = true)
     val (badgeLetter, badgeColor) = when {
@@ -523,9 +558,17 @@ private fun GameRowCard(game: ChessGame, playerName: String, onClick: () -> Unit
                     color = ChessLensTheme.TextSecondary, fontSize = 12.sp)
             }
             Spacer(Modifier.width(8.dp))
-            Surface(color = ChessLensTheme.Gold, shape = RoundedCornerShape(8.dp)) {
-                Text("Review", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+            if (summary != null && summary.analyzedPlies > 0) {
+                Column(horizontalAlignment = Alignment.End) {
+                    AccuracyChip("W", summary.whiteAccuracy, ChessLensTheme.Gold)
+                    Spacer(Modifier.height(4.dp))
+                    AccuracyChip("B", summary.blackAccuracy, ChessLensTheme.Purple)
+                }
+            } else {
+                Surface(color = ChessLensTheme.Gold, shape = RoundedCornerShape(8.dp)) {
+                    Text("Review", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                }
             }
         }
     }

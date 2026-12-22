@@ -412,6 +412,20 @@ class DatabaseHelper(context: Context) :
         list
     }
 
+    suspend fun getAllAnalyzedGameIds(): List<Long> = withContext(Dispatchers.IO) {
+        val ids = mutableListOf<Long>()
+        readableDatabase.query(
+            TABLE_GAMES,
+            arrayOf(COL_GAME_ID),
+            "$COL_ANALYZED = ?",
+            arrayOf("1"),
+            null, null, null
+        ).use { c ->
+            while (c.moveToNext()) ids.add(c.getLong(0))
+        }
+        ids
+    }
+
     suspend fun getGameById(gameId: Long): ChessGame? = withContext(Dispatchers.IO) {
         readableDatabase.query(
             TABLE_GAMES, null, "$COL_GAME_ID = ?", arrayOf(gameId.toString()),

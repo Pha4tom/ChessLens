@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -30,14 +31,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
 
 object ChessLensIcons {
     val Home: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Home", defaultWidth = 24.dp, defaultHeight = 24.dp,
-            viewportWidth = 24f, viewportHeight = 24f
-        ).apply {
+        ImageVector.Builder(name = "Home", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
             path(fill = SolidColor(Color.White)) {
                 moveTo(10f, 20f); verticalLineTo(14f); horizontalLineTo(14f)
                 verticalLineTo(20f); horizontalLineTo(19f); verticalLineTo(12f)
@@ -48,10 +50,7 @@ object ChessLensIcons {
     }
 
     val Games: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Games", defaultWidth = 24.dp, defaultHeight = 24.dp,
-            viewportWidth = 24f, viewportHeight = 24f
-        ).apply {
+        ImageVector.Builder(name = "Games", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
             path(fill = SolidColor(Color.White)) {
                 moveTo(3f, 3f); horizontalLineTo(11f); verticalLineTo(11f); horizontalLineTo(3f); close()
                 moveTo(13f, 3f); horizontalLineTo(21f); verticalLineTo(11f); horizontalLineTo(13f); close()
@@ -62,10 +61,7 @@ object ChessLensIcons {
     }
 
     val Review: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Review", defaultWidth = 24.dp, defaultHeight = 24.dp,
-            viewportWidth = 24f, viewportHeight = 24f
-        ).apply {
+        ImageVector.Builder(name = "Review", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
             path(fill = SolidColor(Color.White)) {
                 moveTo(12f, 17.27f); lineTo(18.18f, 21f); lineTo(16.54f, 13.97f)
                 lineTo(22f, 9.24f); lineTo(14.81f, 8.63f); lineTo(12f, 2f)
@@ -76,10 +72,7 @@ object ChessLensIcons {
     }
 
     val Insights: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Insights", defaultWidth = 24.dp, defaultHeight = 24.dp,
-            viewportWidth = 24f, viewportHeight = 24f
-        ).apply {
+        ImageVector.Builder(name = "Insights", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
             path(fill = SolidColor(Color.White)) {
                 moveTo(16f, 6f); lineTo(16f, 8f); lineTo(18.59f, 8f); lineTo(13.5f, 13.09f)
                 lineTo(9.5f, 9.09f); lineTo(3f, 15.59f); lineTo(4.41f, 17f)
@@ -90,10 +83,7 @@ object ChessLensIcons {
     }
 
     val Knight: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Knight", defaultWidth = 24.dp, defaultHeight = 24.dp,
-            viewportWidth = 24f, viewportHeight = 24f
-        ).apply {
+        ImageVector.Builder(name = "Knight", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
             path(fill = SolidColor(Color.White)) {
                 moveTo(19f, 22f); horizontalLineTo(5f); verticalLineTo(19.5f)
                 curveTo(5f, 17.5f, 6.2f, 16f, 8f, 14.8f)
@@ -110,6 +100,133 @@ object ChessLensIcons {
 }
 
 @Composable
+fun ClassificationBadge(
+    classification: MoveClassification,
+    size: Dp = 26.dp,
+    modifier: Modifier = Modifier
+) {
+    val bg = classification.color
+    val fg = classification.onColor
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .shadow(2.dp, CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(bg.lighten(0.10f), bg)))
+            .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        when (classification) {
+            MoveClassification.BEST -> StarGlyph(fg, size)
+            MoveClassification.EXCELLENT, MoveClassification.GOOD -> CheckGlyph(fg, size)
+            MoveClassification.MISS -> CrossGlyph(fg, size)
+            MoveClassification.BOOK -> BookGlyph(fg, size)
+            else -> DoubleMarkGlyph(classification.symbol, fg, size)
+        }
+    }
+}
+
+@Composable
+private fun DoubleMarkGlyph(symbol: String, color: Color, size: Dp) {
+    val fontSize = when (symbol.length) {
+        1 -> size.value * 0.62f
+        2 -> size.value * 0.46f
+        else -> size.value * 0.38f
+    }
+    Text(
+        text = symbol,
+        color = color,
+        fontSize = fontSize.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = (-1.2).sp,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.25f), Offset(0f, 1f), 1f))
+    )
+}
+
+@Composable
+private fun StarGlyph(color: Color, size: Dp) {
+    Canvas(modifier = Modifier.size(size * 0.62f)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val outer = min(w, h) * 0.50f
+        val inner = outer * 0.42f
+        val path = Path()
+        for (i in 0 until 10) {
+            val angle = (-90f + i * 36f) * PI / 180.0
+            val r = if (i % 2 == 0) outer else inner
+            val x = cx + (r * cos(angle)).toFloat()
+            val y = cy + (r * sin(angle)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        drawPath(path, color)
+    }
+}
+
+@Composable
+private fun CheckGlyph(color: Color, size: Dp) {
+    Canvas(modifier = Modifier.size(size * 0.62f)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.13f, h * 0.54f)
+            lineTo(w * 0.40f, h * 0.80f)
+            lineTo(w * 0.88f, h * 0.22f)
+        }
+        drawPath(path, color, style = Stroke(width = w * 0.17f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun CrossGlyph(color: Color, size: Dp) {
+    Canvas(modifier = Modifier.size(size * 0.58f)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.16f
+        drawLine(color, Offset(w * 0.20f, h * 0.20f), Offset(w * 0.80f, h * 0.80f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.80f, h * 0.20f), Offset(w * 0.20f, h * 0.80f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun BookGlyph(color: Color, size: Dp) {
+    Canvas(modifier = Modifier.size(size * 0.62f)) {
+        val w = this.size.width
+        val h = this.size.height
+        val page = Path().apply {
+            moveTo(w * 0.50f, h * 0.20f)
+            cubicTo(w * 0.32f, h * 0.14f, w * 0.16f, h * 0.20f, w * 0.08f, h * 0.28f)
+            lineTo(w * 0.08f, h * 0.84f)
+            cubicTo(w * 0.18f, h * 0.76f, w * 0.34f, h * 0.76f, w * 0.50f, h * 0.84f)
+            cubicTo(w * 0.66f, h * 0.76f, w * 0.82f, h * 0.76f, w * 0.92f, h * 0.84f)
+            lineTo(w * 0.92f, h * 0.28f)
+            cubicTo(w * 0.84f, h * 0.20f, w * 0.68f, h * 0.14f, w * 0.50f, h * 0.20f)
+            close()
+        }
+        drawPath(page, color)
+        drawLine(
+            Color.Black.copy(alpha = 0.35f),
+            Offset(w * 0.50f, h * 0.20f),
+            Offset(w * 0.50f, h * 0.84f),
+            strokeWidth = w * 0.06f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+private fun Color.lighten(amount: Float): Color = Color(
+    red = (red + (1f - red) * amount).coerceIn(0f, 1f),
+    green = (green + (1f - green) * amount).coerceIn(0f, 1f),
+    blue = (blue + (1f - blue) * amount).coerceIn(0f, 1f),
+    alpha = alpha
+)
+
+@Composable
 fun AnimatedNumberText(
     target: Float,
     modifier: Modifier = Modifier,
@@ -118,18 +235,8 @@ fun AnimatedNumberText(
     fontSize: Int = 24,
     fontWeight: FontWeight = FontWeight.Bold
 ) {
-    val animated by animateFloatAsState(
-        targetValue = target,
-        animationSpec = tween(durationMillis = 800),
-        label = "number_anim"
-    )
-    Text(
-        text = format(animated),
-        modifier = modifier,
-        color = color,
-        fontSize = fontSize.sp,
-        fontWeight = fontWeight
-    )
+    val animated by animateFloatAsState(targetValue = target, animationSpec = tween(800), label = "number_anim")
+    Text(format(animated), modifier = modifier, color = color, fontSize = fontSize.sp, fontWeight = fontWeight)
 }
 
 @Composable
@@ -147,11 +254,7 @@ fun EvalGraph(
         border = BorderStroke(1.dp, ChessLensTheme.Outline)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(height)
-            ) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(height)) {
                 val w = size.width
                 val h = size.height
                 val midY = h / 2f
@@ -175,25 +278,17 @@ fun EvalGraph(
 
                 val whiteArea = Path().apply {
                     moveTo(0f, midY)
-                    coords.forEach { o ->
-                        val y = if (o.y <= midY) o.y else midY
-                        lineTo(o.x, y)
-                    }
-                    lineTo(w, midY)
-                    close()
+                    coords.forEach { o -> lineTo(o.x, if (o.y <= midY) o.y else midY) }
+                    lineTo(w, midY); close()
                 }
-                drawPath(path = whiteArea, color = Color(0xFFE6DAC0))
+                drawPath(whiteArea, Color(0xFFE6DAC0))
 
                 val blackArea = Path().apply {
                     moveTo(0f, midY)
-                    coords.forEach { o ->
-                        val y = if (o.y >= midY) o.y else midY
-                        lineTo(o.x, y)
-                    }
-                    lineTo(w, midY)
-                    close()
+                    coords.forEach { o -> lineTo(o.x, if (o.y >= midY) o.y else midY) }
+                    lineTo(w, midY); close()
                 }
-                drawPath(path = blackArea, color = Color(0xFF261E30))
+                drawPath(blackArea, Color(0xFF261E30))
 
                 drawLine(
                     color = ChessLensTheme.Outline,
@@ -208,23 +303,23 @@ fun EvalGraph(
                     coords.drop(1).forEach { o -> lineTo(o.x, o.y) }
                 }
                 drawPath(
-                    path = linePath,
-                    color = ChessLensTheme.Purple,
+                    linePath, ChessLensTheme.Purple,
                     style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
-                // Small classification dots on the line (Chess.com style)
                 val dotsByPly = moveDots.toMap()
                 val errByPly = errorMarkers.toMap()
                 coords.forEachIndexed { idx, o ->
                     val ply = points[idx].ply
                     val errColor = errByPly[ply]
                     if (errColor != null) {
-                        drawCircle(color = errColor, radius = 4.5f, center = o)
+                        drawCircle(Color.White, radius = 5.8f, center = o, style = Stroke(width = 1.6f))
+                        drawCircle(errColor, radius = 4.4f, center = o)
                     } else {
                         val dotColor = dotsByPly[ply]
                         if (dotColor != null && ply > 0) {
-                            drawCircle(color = dotColor, radius = 2.2f, center = o)
+                            drawCircle(Color.White.copy(alpha = 0.85f), radius = 2.8f, center = o)
+                            drawCircle(dotColor, radius = 2.0f, center = o)
                         }
                     }
                 }
@@ -246,82 +341,33 @@ fun AccuracyReportHeader(
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = whiteName,
-                color = ChessLensTheme.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Start
-            )
-            Text(
-                text = blackName,
-                color = ChessLensTheme.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.End
-            )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(whiteName, color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold,
+                fontSize = 15.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+            Text(blackName, color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold,
+                fontSize = 15.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
         }
         Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = ChessLensTheme.SurfaceVariant,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = ChessLensTheme.SurfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AnimatedNumberText(
                         target = whiteAccuracy.toFloat(),
                         format = { "%.1f".format(it) },
                         color = ChessLensTheme.TextPrimary,
                         fontSize = 24
                     )
-                    Text(
-                        text = "ACPL ${Formatters.acpl(whiteAcpl)}",
-                        color = ChessLensTheme.TextSecondary,
-                        fontSize = 11.sp
-                    )
                 }
             }
-
-            Text(
-                text = "Accuracy",
-                color = ChessLensTheme.TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 10.dp)
-            )
-
-            Surface(
-                color = ChessLensTheme.SurfaceVariant,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            Text("Accuracy", color = ChessLensTheme.TextSecondary, fontSize = 13.sp,
+                fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 10.dp))
+            Surface(color = ChessLensTheme.SurfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AnimatedNumberText(
                         target = blackAccuracy.toFloat(),
                         format = { "%.1f".format(it) },
                         color = ChessLensTheme.TextPrimary,
                         fontSize = 24
-                    )
-                    Text(
-                        text = "ACPL ${Formatters.acpl(blackAcpl)}",
-                        color = ChessLensTheme.TextSecondary,
-                        fontSize = 11.sp
                     )
                 }
             }
@@ -338,107 +384,55 @@ fun ClassificationBreakdownTable(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // All 11 rows in exact Chess.com order (includes Tricky)
         MoveClassification.reportOrder.forEach { cls ->
             val wCount = whiteCounts[cls] ?: 0
             val bCount = blackCounts[cls] ?: 0
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = wCount.toString(),
-                    color = if (wCount > 0) cls.color
-                    else ChessLensTheme.TextSecondary.copy(alpha = 0.55f),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    color = if (wCount > 0) cls.color else ChessLensTheme.TextSecondary.copy(alpha = 0.45f),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-
                 Row(
                     modifier = Modifier.weight(1.8f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(23.dp)
-                            .clip(CircleShape)
-                            .background(cls.color),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = cls.symbol,
-                            color = Color.Black,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = cls.label,
-                        color = ChessLensTheme.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    ClassificationBadge(classification = cls, size = 28.dp)
+                    Spacer(Modifier.width(9.dp))
+                    Text(cls.label, color = ChessLensTheme.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-
                 Text(
                     text = bCount.toString(),
-                    color = if (bCount > 0) cls.color
-                    else ChessLensTheme.TextSecondary.copy(alpha = 0.55f),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    color = if (bCount > 0) cls.color else ChessLensTheme.TextSecondary.copy(alpha = 0.45f),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Divider + Game Rating row (matches Chess.com bottom row)
         if (whiteGameRating != null || blackGameRating != null) {
             Spacer(Modifier.height(4.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(ChessLensTheme.Outline.copy(alpha = 0.6f))
-            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(ChessLensTheme.Outline.copy(alpha = 0.6f)))
             Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = whiteGameRating?.toString() ?: "—",
-                    color = ChessLensTheme.TextPrimary,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "Game Rating",
-                    color = ChessLensTheme.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1.8f)
-                )
-                Text(
-                    text = blackGameRating?.toString() ?: "—",
-                    color = ChessLensTheme.TextPrimary,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(whiteGameRating?.toString() ?: "—", color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f))
+                Text("Game Rating", color = ChessLensTheme.TextSecondary,
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1.8f))
+                Text(blackGameRating?.toString() ?: "—", color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f))
             }
         }
     }
@@ -452,16 +446,23 @@ fun MoveBadge(
     Surface(
         modifier = modifier,
         color = classification.color.copy(alpha = 0.16f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, classification.color.copy(alpha = 0.55f))
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, classification.color.copy(alpha = 0.85f))
     ) {
-        Text(
-            text = "${classification.symbol} ${classification.label}",
-            color = classification.color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+        Row(
+            modifier = Modifier.padding(start = 3.dp, end = 7.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ClassificationBadge(classification = classification, size = 18.dp)
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = classification.label,
+                color = classification.color,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -481,58 +482,27 @@ fun RatingProgressCard(
         border = BorderStroke(1.dp, ChessLensTheme.Outline)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(75.dp)
-            ) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(75.dp)) {
                 val w = size.width
                 val h = size.height
                 val path = Path().apply {
                     moveTo(0f, h * 0.85f)
                     cubicTo(w * 0.25f, h * 0.72f, w * 0.55f, h * 0.45f, w, h * 0.12f)
                 }
-                drawPath(
-                    path = path,
-                    color = ChessLensTheme.Gold,
-                    style = Stroke(width = 3.5f, cap = StrokeCap.Round)
-                )
+                drawPath(path, ChessLensTheme.Gold, style = Stroke(width = 3.5f, cap = StrokeCap.Round))
             }
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
-                    Text(
-                        text = currentRating.toString(),
-                        color = ChessLensTheme.TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
+                    Text(currentRating.toString(), color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("Today", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
                 }
-                Text(
-                    text = mid1.toString(),
-                    color = ChessLensTheme.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.CenterVertically)
-                )
-                Text(
-                    text = mid2.toString(),
-                    color = ChessLensTheme.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.CenterVertically)
-                )
+                Text(mid1.toString(), color = ChessLensTheme.TextSecondary, fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
+                Text(mid2.toString(), color = ChessLensTheme.TextSecondary, fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = targetRating.toString(),
-                        color = ChessLensTheme.Gold,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 16.sp
-                    )
+                    Text(targetRating.toString(), color = ChessLensTheme.Gold, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                     Text("Goal", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
                 }
             }
@@ -569,11 +539,9 @@ fun ChessBoard(
                 for (col in 0 until 8) {
                     val actualRow = if (flipped) 7 - row else row
                     val actualCol = if (flipped) 7 - col else col
-
                     val fileChar = ('a' + actualCol)
                     val rankNum = 8 - actualRow
                     val squareName = "$fileChar$rankNum"
-
                     val isLight = (actualRow + actualCol) % 2 == 0
                     val baseColor = if (isLight) lightSquare else darkSquare
                     val isHighlighted = squareName == fromSq || squareName == toSq
@@ -590,34 +558,13 @@ fun ChessBoard(
                             val glyph = pieceToSolidUnicode(piece)
                             val isWhite = piece in 'A'..'Z'
                             if (isWhite) {
-                                Text(
-                                    text = glyph,
-                                    fontSize = 30.sp,
-                                    color = Color(0xFF1B1B22),
-                                    fontWeight = FontWeight.Black,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = glyph,
-                                    fontSize = 25.sp,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center
-                                )
+                                Text(glyph, fontSize = 30.sp, color = Color(0xFF1B1B22), fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
+                                Text(glyph, fontSize = 25.sp, color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             } else {
                                 Text(
-                                    text = glyph,
-                                    fontSize = 28.sp,
-                                    color = Color(0xFF16161C),
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                    style = TextStyle(
-                                        shadow = Shadow(
-                                            color = Color.White.copy(alpha = 0.35f),
-                                            offset = Offset(0f, 1.5f),
-                                            blurRadius = 2f
-                                        )
-                                    )
+                                    glyph, fontSize = 28.sp, color = Color(0xFF16161C),
+                                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                    style = TextStyle(shadow = Shadow(Color.White.copy(alpha = 0.35f), Offset(0f, 1.5f), 2f))
                                 )
                             }
                         }
@@ -635,12 +582,8 @@ private fun parseFenToBoard(fen: String): Array<Array<Char?>> {
     for (r in 0 until minOf(8, rankStrings.size)) {
         var c = 0
         for (ch in rankStrings[r]) {
-            if (ch.isDigit()) {
-                c += ch.digitToInt()
-            } else if (c < 8) {
-                rows[r][c] = ch
-                c++
-            }
+            if (ch.isDigit()) c += ch.digitToInt()
+            else if (c < 8) { rows[r][c] = ch; c++ }
         }
     }
     return rows
