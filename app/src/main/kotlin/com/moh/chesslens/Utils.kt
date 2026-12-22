@@ -17,8 +17,8 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 object ChessLensTheme {
     val Background = Color(0xFF0F1116)
@@ -31,7 +31,6 @@ object ChessLensTheme {
     val TextPrimary = Color(0xFFF4F6FA)
     val TextSecondary = Color(0xFF8F96A6)
     val Outline = Color(0xFF2B303D)
-
     val WhiteWin = Color(0xFF81B64C)
     val Draw = Color(0xFF8F96A6)
     val BlackWin = Color(0xFFFA412D)
@@ -39,60 +38,59 @@ object ChessLensTheme {
 
 object Formatters {
     fun eval(cp: Int?, mateIn: Int? = null): String {
-        mateIn?.let { m ->
-            return if (m > 0) "#$m" else "#-${abs(m)}"
-        }
+        mateIn?.let { m -> return if (m > 0) "#$m" else "#-${abs(m)}" }
         cp ?: return "0.00"
         val pawns = cp / 100.0
         return if (pawns >= 0) "+%.2f".format(pawns) else "%.2f".format(pawns)
     }
-
     fun accuracy(value: Double): String = "%.1f".format(value)
     fun acpl(value: Double): String = "%.1f".format(value)
 }
 
 object WinProbability {
-    const val K = 0.00368208
+    const val K_CLASS = 0.00368208
+    const val K_ACC = 0.0030
 
-    fun fromEval(cp: Int): Double {
-        val clamped = cp.coerceIn(-4000, 4000)
-        return 1.0 / (1.0 + exp(-K * clamped))
+    fun fromEvalClass(cp: Int): Double {
+        val c = cp.coerceIn(-4000, 4000)
+        return 1.0 / (1.0 + exp(-K_CLASS * c))
     }
 
-    fun fromEval(cp: Int?, mateIn: Int?): Double {
+    fun fromEvalClass(cp: Int?, mateIn: Int?): Double {
         if (mateIn != null) return if (mateIn > 0) 1.0 else 0.0
-        return fromEval(cp ?: 0)
+        return fromEvalClass(cp ?: 0)
     }
 
-    fun fromEval(cp: Int?, mateIn: Int?, rating: Int? = null): Double =
-        fromEval(cp, mateIn)
+    fun fromEvalAcc(cp: Int): Double {
+        val c = cp.coerceIn(-4000, 4000)
+        return 1.0 / (1.0 + exp(-K_ACC * c))
+    }
+
+    fun fromEvalAcc(cp: Int?, mateIn: Int?): Double {
+        if (mateIn != null) return if (mateIn > 0) 1.0 else 0.0
+        return fromEvalAcc(cp ?: 0)
+    }
+
+    fun fromEval(cp: Int): Double = fromEvalClass(cp)
+    fun fromEval(cp: Int?, mateIn: Int?): Double = fromEvalClass(cp, mateIn)
+    fun fromEval(cp: Int?, mateIn: Int?, rating: Int?): Double = fromEvalClass(cp, mateIn)
 
     fun loss(beforeCp: Int, afterCp: Int): Double =
-        max(0.0, fromEval(beforeCp) - fromEval(afterCp))
+        max(0.0, fromEvalClass(beforeCp) - fromEvalClass(afterCp))
 
-    fun loss(
-        beforeCp: Int?,
-        beforeMate: Int?,
-        afterCp: Int?,
-        afterMate: Int?,
-        rating: Int? = null
-    ): Double {
-        val b = fromEval(beforeCp, beforeMate)
-        val a = fromEval(afterCp, afterMate)
+    fun loss(beforeCp: Int?, beforeMate: Int?, afterCp: Int?, afterMate: Int?, rating: Int? = null): Double {
+        val b = fromEvalClass(beforeCp, beforeMate)
+        val a = fromEvalClass(afterCp, afterMate)
         return max(0.0, b - a)
     }
-
-    fun epFromCp(cp: Int): Double = fromEval(cp)
 }
 
 object OpeningBook {
     private val epdSet: Set<String> by lazy { buildBookEpds() }
 
-    fun epd(fen: String): String =
-        fen.split(" ").take(4).joinToString(" ")
+    fun epd(fen: String): String = fen.split(" ").take(4).joinToString(" ")
 
-    fun isBookPosition(fenAfter: String): Boolean =
-        epdSet.contains(epd(fenAfter))
+    fun isBookPosition(fenAfter: String): Boolean = epdSet.contains(epd(fenAfter))
 
     fun isBookMove(sanMovesUpToPly: List<String>): Boolean {
         if (sanMovesUpToPly.isEmpty()) return false
@@ -102,9 +100,7 @@ object OpeningBook {
             val board = Board()
             ml.forEach { board.doMove(it) }
             isBookPosition(board.fen)
-        } catch (_: Exception) {
-            false
-        }
+        } catch (_: Exception) { false }
     }
 
     private fun buildBookEpds(): Set<String> {
@@ -200,7 +196,7 @@ object OpeningBook {
             "f4 d5 Nf3 Nf6 e3 g6 Be2 Bg7"
         )
 
-        val out = HashSet<String>(1024)
+        val out = HashSet<String>(2048)
         val start = Board()
         out.add(epd(start.fen))
 
@@ -210,89 +206,87 @@ object OpeningBook {
                 ml.loadFromSan(line)
                 val b = Board()
                 for (m in ml) {
-                    try {
-                        b.doMove(m)
-                    } catch (_: Exception) {
-                        break
-                    }
+                    try { b.doMove(m) } catch (_: Exception) { break }
                     out.add(epd(b.fen))
                 }
-            } catch (_: Exception) {
-            }
+            } catch (_: Exception) {}
         }
+
+        val firstMoves = listOf("e4", "d4", "c4", "Nf3")
+        for (first in firstMoves) {
+            try {
+                val b0 = Board()
+                val ml0 = MoveList().apply { loadFromSan(first) }
+                if (ml0.isEmpty()) continue
+                b0.doMove(ml0[0])
+                out.add(epd(b0.fen))
+                for (bm1 in b0.legalMoves()) {
+                    val b1 = Board().apply { loadFromFen(b0.fen) }
+                    b1.doMove(bm1)
+                    out.add(epd(b1.fen))
+                    for (wm2 in b1.legalMoves()) {
+                        val b2 = Board().apply { loadFromFen(b1.fen) }
+                        b2.doMove(wm2)
+                        out.add(epd(b2.fen))
+                        for (bm2 in b2.legalMoves()) {
+                            val b3 = Board().apply { loadFromFen(b2.fen) }
+                            b3.doMove(bm2)
+                            out.add(epd(b3.fen))
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
         return out
     }
 }
 
 object AccuracyCalculator {
-    private const val ACC_EXP_MULT = 103.1668100711649
-    private const val ACC_EXP_SLOPE = 0.043544153754487161
-    private const val ACC_OFFSET = ACC_EXP_MULT - 100.0
-
     fun perMoveFromEp(epBefore: Double, epAfter: Double): Double {
         val dropPct = max(0.0, (epBefore - epAfter) * 100.0)
         if (dropPct <= 0.0) return 100.0
-        val acc = ACC_EXP_MULT * exp(-ACC_EXP_SLOPE * dropPct) - ACC_OFFSET
-        return acc.coerceIn(0.0, 100.0)
+        if (dropPct >= 46.5) return 0.0
+        val base = 1.0 - (dropPct / 46.5)
+        return (100.0 * base.pow(4.5)).coerceIn(0.0, 100.0)
+    }
+
+    fun perMoveFromLoss(loss: Double): Double {
+        val dropPct = max(0.0, loss * 100.0)
+        if (dropPct <= 0.0) return 100.0
+        if (dropPct >= 46.5) return 0.0
+        val base = 1.0 - (dropPct / 46.5)
+        return (100.0 * base.pow(4.5)).coerceIn(0.0, 100.0)
     }
 
     fun perMove(evalBeforeCp: Int, evalAfterCp: Int, rating: Int? = null): Double {
-        val b = WinProbability.fromEval(evalBeforeCp)
-        val a = WinProbability.fromEval(evalAfterCp)
+        val b = WinProbability.fromEvalAcc(evalBeforeCp)
+        val a = WinProbability.fromEvalAcc(evalAfterCp)
         return perMoveFromEp(b, a)
     }
 
-    fun perMove(
-        evalBeforeCp: Int?,
-        mateBefore: Int?,
-        evalAfterCp: Int?,
-        mateAfter: Int?,
-        rating: Int? = null
-    ): Double {
-        val b = WinProbability.fromEval(evalBeforeCp, mateBefore)
-        val a = WinProbability.fromEval(evalAfterCp, mateAfter)
+    fun perMove(evalBeforeCp: Int?, mateBefore: Int?, evalAfterCp: Int?, mateAfter: Int?, rating: Int? = null): Double {
+        val b = WinProbability.fromEvalAcc(evalBeforeCp, mateBefore)
+        val a = WinProbability.fromEvalAcc(evalAfterCp, mateAfter)
         return perMoveFromEp(b, a)
+    }
+
+    fun gameAccuracyForSide(allAnalyses: List<MoveAnalysis>, whiteSide: Boolean): Double {
+        if (allAnalyses.isEmpty()) return 100.0
+        val sideMoves = allAnalyses.filter { (it.ply % 2 == 1) == whiteSide }
+        val counted = sideMoves.filter { !it.isBookMove && !it.isForcedMove }
+        if (counted.isEmpty()) return 100.0
+
+        val floor = 5.0
+        val p = 0.3
+        val sum = counted.sumOf { max(it.accuracy, floor).pow(p) }
+        val mean = sum / counted.size
+        return mean.pow(1.0 / p).coerceIn(0.0, 100.0)
     }
 
     fun gameAccuracy(moves: List<MoveAnalysis>, rating: Int? = null): Double {
-        if (moves.isEmpty()) return 100.0
-
-        val sortedMoves = moves.sortedBy { it.ply }
-        val whitePct = ArrayList<Double>(sortedMoves.size + 1)
-        whitePct.add(50.0)
-
-        for (m in sortedMoves) {
-            val cpMover = m.evalAfterCp ?: 0
-            val side = FenUtils.sideToMove(m.fenBefore)
-            val whiteCp = if (side == Side.WHITE) cpMover else -cpMover
-            val whiteMate = if (side == Side.WHITE) m.mateInAfter else m.mateInAfter?.let { -it }
-            whitePct.add(WinProbability.fromEval(whiteCp, whiteMate) * 100.0)
-        }
-
-        val counted = sortedMoves.filter { !it.isBookMove && !it.isForcedMove }
-        if (counted.isEmpty()) return 100.0
-
-        val half = ((whitePct.size / 10).coerceIn(2, 8)) / 2
-        var wSum = 0.0
-        var wAcc = 0.0
-        var inv = 0.0
-
-        for (m in counted) {
-            val beforeIdx = (m.ply - 1).coerceIn(0, whitePct.size - 1)
-            val lo = max(0, beforeIdx - half)
-            val hi = min(whitePct.size - 1, beforeIdx + half)
-            val slice = whitePct.subList(lo, hi + 1)
-            val volatility = stdDev(slice).coerceIn(0.5, 12.0)
-
-            val acc = m.accuracy.coerceIn(1e-6, 100.0)
-            wSum += volatility
-            wAcc += volatility * acc
-            inv += 1.0 / max(acc, 1.0)
-        }
-
-        val weightedMean = if (wSum > 0.0) wAcc / wSum else 100.0
-        val harmonicMean = counted.size / inv
-        return (0.5 * weightedMean + 0.5 * harmonicMean).coerceIn(0.0, 100.0)
+        val wrapped = moves.mapIndexed { idx, m -> m.copy(ply = idx + 1) }
+        return gameAccuracyForSide(wrapped, whiteSide = true)
     }
 
     fun acpl(moves: List<MoveAnalysis>): Double {
@@ -301,20 +295,13 @@ object AccuracyCalculator {
         if (source.isEmpty()) return 0.0
         return source.map { it.cpLoss.coerceIn(0, 1000).toDouble() }.average()
     }
-
-    private fun stdDev(v: List<Double>): Double {
-        if (v.size < 2) return 0.0
-        val mean = v.average()
-        val variance = v.sumOf { (it - mean) * (it - mean) } / v.size
-        return sqrt(variance)
-    }
 }
 
 object MoveClassifier {
-    const val T_EXCELLENT = 0.02
-    const val T_GOOD = 0.05
-    const val T_INACCURACY = 0.10
-    const val T_MISTAKE = 0.20
+    const val T_EXCELLENT = 0.034
+    const val T_GOOD = 0.050
+    const val T_INACCURACY = 0.095
+    const val T_MISTAKE = 0.200
 
     fun classify(
         evalBeforeCp: Int?,
@@ -327,7 +314,6 @@ object MoveClassifier {
         if (isBookMove) return MoveClassification.BOOK
         if (isBestMove) return MoveClassification.BEST
         if (isMissCandidate) return MoveClassification.MISS
-
         val loss = WinProbability.loss(evalBeforeCp ?: 0, evalAfterCp ?: 0)
         return when {
             loss <= T_EXCELLENT -> MoveClassification.EXCELLENT
@@ -347,10 +333,10 @@ object RatingEstimator {
         60.0 to 700.0,
         65.0 to 880.0,
         70.0 to 1050.0,
-        75.0 to 1200.0,
+        75.1 to 1100.0,
         78.0 to 1360.0,
-        82.0 to 1560.0,
-        85.0 to 1720.0,
+        82.0 to 1600.0,
+        85.0 to 1750.0,
         89.3 to 1950.0,
         95.0 to 2450.0,
         99.0 to 2800.0
@@ -365,34 +351,17 @@ object RatingEstimator {
         playerRating: Int? = null
     ): Int {
         val base = interpolate(accuracy.coerceIn(20.0, 99.0))
-        val resultShift = when {
-            won -> 130.0
-            lost -> -130.0
-            else -> 0.0
-        }
+        val resultShift = when { won -> 140.0; lost -> -110.0; else -> 0.0 }
         val fromAcc = base + resultShift
-
-        val blunders = counts[MoveClassification.BLUNDER] ?: 0
-        val mistakes = counts[MoveClassification.MISTAKE] ?: 0
-        val extraPenalty = (blunders * 120.0 + mistakes * 25.0).coerceAtMost(350.0)
-
         val blended = when {
             opponentRating != null && opponentRating > 0 -> {
-                val oppAnchor = opponentRating + when {
-                    won -> 150.0
-                    lost -> -150.0
-                    else -> 0.0
-                }
+                val oppAnchor = opponentRating + when { won -> 140.0; lost -> -140.0; else -> 0.0 }
                 0.70 * fromAcc + 0.30 * oppAnchor
             }
-            playerRating != null && playerRating > 0 -> {
-                0.80 * fromAcc + 0.20 * playerRating
-            }
+            playerRating != null && playerRating > 0 -> 0.80 * fromAcc + 0.20 * playerRating
             else -> fromAcc
         }
-
-        val final = blended - extraPenalty
-        return ((final / 50.0).roundToInt() * 50).coerceIn(100, 3200)
+        return ((blended / 50.0).roundToInt() * 50).coerceIn(100, 3200)
     }
 
     private fun interpolate(x: Double): Double {
@@ -401,9 +370,7 @@ object RatingEstimator {
         for (i in 1 until anchors.size) {
             val (x0, y0) = anchors[i - 1]
             val (x1, y1) = anchors[i]
-            if (x <= x1) {
-                return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
-            }
+            if (x <= x1) return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
         }
         return anchors.last().second
     }
@@ -426,32 +393,20 @@ object PgnParser {
         val tempFile = JavaFile.createTempFile("chesslens_", ".pgn", dir)
         try {
             tempFile.writeText(pgn)
-
             val holder = PgnHolder(tempFile.absolutePath)
             holder.loadPgn()
-
-            val game = holder.games.firstOrNull()
-                ?: throw IllegalArgumentException("No game found in PGN")
-
+            val game = holder.games.firstOrNull() ?: throw IllegalArgumentException("No game found in PGN")
             game.loadMoveText()
             val sanMoves = game.halfMoves.toSanArray().toList()
-
             val chessLensResult = when (game.result) {
                 ChesslibGameResult.WHITE_WON -> GameResult.WHITE_WIN
                 ChesslibGameResult.BLACK_WON -> GameResult.BLACK_WIN
                 ChesslibGameResult.DRAW -> GameResult.DRAW
                 else -> GameResult.UNKNOWN
             }
-
             val whitePlayer = game.whitePlayer
             val blackPlayer = game.blackPlayer
-
-            val timeControl = try {
-                game.round?.event?.timeControl?.toPGNString() ?: ""
-            } catch (_: Exception) {
-                ""
-            }
-
+            val timeControl = try { game.round?.event?.timeControl?.toPGNString() ?: "" } catch (_: Exception) { "" }
             return ParsedGame(
                 white = whitePlayer?.name ?: "Unknown",
                 black = blackPlayer?.name ?: "Unknown",
@@ -462,9 +417,7 @@ object PgnParser {
                 date = game.date ?: "",
                 movesSan = sanMoves
             )
-        } finally {
-            tempFile.delete()
-        }
+        } finally { tempFile.delete() }
     }
 
     fun extractMoves(pgn: String): List<String> = parse(pgn).movesSan
@@ -475,9 +428,7 @@ object PgnParser {
             val moveList = MoveList()
             moveList.loadFromSan(sanMoves.joinToString(" "))
             moveList.map { it.toString() }
-        } catch (_: Exception) {
-            null
-        }
+        } catch (_: Exception) { null }
     }
 }
 
@@ -487,8 +438,7 @@ object FenUtils {
         return if (parts.getOrNull(1) == "b") Side.BLACK else Side.WHITE
     }
 
-    fun fullMoveNumber(fen: String): Int =
-        fen.split(" ").getOrNull(5)?.toIntOrNull() ?: 1
+    fun fullMoveNumber(fen: String): Int = fen.split(" ").getOrNull(5)?.toIntOrNull() ?: 1
 
     fun isMateIn(fen: String): Int? {
         val board = Board()
@@ -523,52 +473,35 @@ object FenUtils {
         else -> 0
     }
 
-    fun pieceValue(piece: Piece): Int =
-        if (piece == Piece.NONE) 0 else pieceValue(piece.pieceType)
+    fun pieceValue(piece: Piece): Int = if (piece == Piece.NONE) 0 else pieceValue(piece.pieceType)
 
     fun isSquareAttackedBy(board: Board, square: Square, bySide: Side): Boolean {
         if (square == Square.NONE) return false
-
         val targetFile = square.file.ordinal
         val targetRank = square.rank.ordinal
-
         for (sq in Square.values()) {
             if (sq == Square.NONE) continue
             val piece = board.getPiece(sq)
             if (piece == Piece.NONE || piece.pieceSide != bySide) continue
-
             val f = sq.file.ordinal
             val r = sq.rank.ordinal
             val df = targetFile - f
             val dr = targetRank - r
             val adf = abs(df)
             val adr = abs(dr)
-
             when (piece.pieceType) {
                 PieceType.PAWN -> {
                     val dir = if (bySide == Side.WHITE) 1 else -1
                     if (adf == 1 && dr == dir) return true
                 }
-                PieceType.KNIGHT -> {
-                    if ((adf == 1 && adr == 2) || (adf == 2 && adr == 1)) return true
-                }
-                PieceType.KING -> {
-                    if (adf <= 1 && adr <= 1 && (adf + adr) > 0) return true
-                }
-                PieceType.BISHOP -> {
-                    if (adf == adr && adf > 0 && isPathClear(board, f, r, df, dr)) return true
-                }
-                PieceType.ROOK -> {
-                    if ((df == 0 || dr == 0) && adf + adr > 0 &&
-                        isPathClear(board, f, r, df, dr)
-                    ) return true
-                }
+                PieceType.KNIGHT -> if ((adf == 1 && adr == 2) || (adf == 2 && adr == 1)) return true
+                PieceType.KING -> if (adf <= 1 && adr <= 1 && (adf + adr) > 0) return true
+                PieceType.BISHOP -> if (adf == adr && adf > 0 && isPathClear(board, f, r, df, dr)) return true
+                PieceType.ROOK -> if ((df == 0 || dr == 0) && adf + adr > 0 && isPathClear(board, f, r, df, dr)) return true
                 PieceType.QUEEN -> {
                     val diagonal = adf == adr && adf > 0
                     val straight = (df == 0 || dr == 0) && adf + adr > 0
-                    if ((diagonal || straight) && isPathClear(board, f, r, df, dr)) {
-                        return true
-                    }
+                    if ((diagonal || straight) && isPathClear(board, f, r, df, dr)) return true
                 }
                 else -> Unit
             }
@@ -577,16 +510,8 @@ object FenUtils {
     }
 
     private fun isPathClear(board: Board, fromFile: Int, fromRank: Int, df: Int, dr: Int): Boolean {
-        val stepFile = when {
-            df > 0 -> 1
-            df < 0 -> -1
-            else -> 0
-        }
-        val stepRank = when {
-            dr > 0 -> 1
-            dr < 0 -> -1
-            else -> 0
-        }
+        val stepFile = when { df > 0 -> 1; df < 0 -> -1; else -> 0 }
+        val stepRank = when { dr > 0 -> 1; dr < 0 -> -1; else -> 0 }
         var f = fromFile + stepFile
         var r = fromRank + stepRank
         val endFile = fromFile + df
@@ -603,20 +528,10 @@ object FenUtils {
 }
 
 object EvalGraphUtils {
-    fun toWhitePerspective(
-        analyses: List<MoveAnalysis>,
-        smoothingWindow: Int = 1
-    ): List<EvalPoint> {
+    fun toWhitePerspective(analyses: List<MoveAnalysis>, smoothingWindow: Int = 1): List<EvalPoint> {
         if (analyses.isEmpty()) return emptyList()
         val raw = mutableListOf<EvalPoint>()
-        raw.add(
-            EvalPoint(
-                ply = 0,
-                evalCp = 20,
-                mateIn = null,
-                winProbWhite = WinProbability.fromEval(20)
-            )
-        )
+        raw.add(EvalPoint(ply = 0, evalCp = 20, mateIn = null, winProbWhite = WinProbability.fromEval(20)))
         analyses.sortedBy { it.ply }.forEach { a ->
             val cpMover = a.evalAfterCp ?: 0
             val side = FenUtils.sideToMove(a.fenBefore)
@@ -627,21 +542,12 @@ object EvalGraphUtils {
                 side == Side.WHITE -> cpMover
                 else -> -cpMover
             }
-            raw.add(
-                EvalPoint(
-                    ply = a.ply,
-                    evalCp = whiteCp,
-                    mateIn = whiteMate,
-                    winProbWhite = WinProbability.fromEval(whiteCp, whiteMate)
-                )
-            )
+            raw.add(EvalPoint(ply = a.ply, evalCp = whiteCp, mateIn = whiteMate,
+                winProbWhite = WinProbability.fromEval(whiteCp, whiteMate)))
         }
         if (smoothingWindow <= 1 || raw.size <= 2) return raw
         return raw.mapIndexed { index, point ->
-            val window = raw.subList(
-                max(0, index - smoothingWindow / 2),
-                min(raw.size, index + smoothingWindow / 2 + 1)
-            )
+            val window = raw.subList(max(0, index - smoothingWindow / 2), min(raw.size, index + smoothingWindow / 2 + 1))
             point.copy(evalCp = window.map { it.evalCp }.average().roundToInt())
         }
     }
@@ -650,24 +556,11 @@ object EvalGraphUtils {
 }
 
 class FenEvalCache(maxSize: Int = 512) {
-    data class Entry(
-        val bestMoveUci: String,
-        val evalCp: Int,
-        val mateIn: Int? = null
-    )
-
+    data class Entry(val bestMoveUci: String, val evalCp: Int, val mateIn: Int? = null)
     private val cache = LruCache<String, Entry>(maxSize)
-
-    fun key(fen: String, depth: Int, multiPv: Int): String =
-        "$fen|d$depth|p$multiPv"
-
-    fun get(fen: String, depth: Int, multiPv: Int): Entry? =
-        cache.get(key(fen, depth, multiPv))
-
-    fun put(fen: String, depth: Int, multiPv: Int, entry: Entry) {
-        cache.put(key(fen, depth, multiPv), entry)
-    }
-
+    fun key(fen: String, depth: Int, multiPv: Int): String = "$fen|d$depth|p$multiPv"
+    fun get(fen: String, depth: Int, multiPv: Int): Entry? = cache.get(key(fen, depth, multiPv))
+    fun put(fen: String, depth: Int, multiPv: Int, entry: Entry) { cache.put(key(fen, depth, multiPv), entry) }
     fun clear() = cache.evictAll()
 }
 

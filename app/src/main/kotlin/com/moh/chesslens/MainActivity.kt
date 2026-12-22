@@ -21,11 +21,9 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
         setContent {
             val darkColors = darkColorScheme(
                 primary = ChessLensTheme.Gold,
@@ -37,10 +35,7 @@ class MainActivity : ComponentActivity() {
                 onSurface = ChessLensTheme.TextPrimary,
                 outline = ChessLensTheme.Outline
             )
-
-            MaterialTheme(colorScheme = darkColors) {
-                ChessLensApp()
-            }
+            MaterialTheme(colorScheme = darkColors) { ChessLensApp() }
         }
     }
 }
@@ -60,9 +55,7 @@ private fun ChessLensApp() {
     val api = remember { ChessApiClient(context) }
     val engine = remember { StockfishEngine(context, db) }
 
-    DisposableEffect(Unit) {
-        onDispose { engine.release() }
-    }
+    DisposableEffect(Unit) { onDispose { engine.release() } }
 
     var currentTab by remember { mutableStateOf(BottomTab.HOME) }
     var username by remember { mutableStateOf("") }
@@ -73,12 +66,8 @@ private fun ChessLensApp() {
     var games by remember { mutableStateOf<List<ChessGame>>(emptyList()) }
     var selectedGame by remember { mutableStateOf(MockData.sampleGame) }
     var analyses by remember { mutableStateOf<List<MoveAnalysis>>(MockData.sampleAnalyses) }
-    var whiteReport by remember {
-        mutableStateOf(MockData.buildReportForWhite(MockData.sampleAnalyses))
-    }
-    var blackReport by remember {
-        mutableStateOf(MockData.buildReportForBlack(MockData.sampleAnalyses))
-    }
+    var whiteReport by remember { mutableStateOf(MockData.buildReportForWhite(MockData.sampleAnalyses)) }
+    var blackReport by remember { mutableStateOf(MockData.buildReportForBlack(MockData.sampleAnalyses)) }
 
     var isAnalyzing by remember { mutableStateOf(false) }
     var analysisStatus by remember { mutableStateOf<String?>(null) }
@@ -89,18 +78,9 @@ private fun ChessLensApp() {
     fun recomputeInsights() {
         val analyzed = analyses
         if (analyzed.isEmpty()) return
-
-        val mistakes = analyzed.count {
-            it.classification in MoveClassification.suboptimal
-        }
-        val blunders = analyzed.count {
-            it.classification == MoveClassification.BLUNDER ||
-                    it.classification == MoveClassification.MISS
-        }
-        val greats = analyzed.count {
-            it.classification == MoveClassification.GREAT ||
-                    it.classification == MoveClassification.BRILLIANT
-        }
+        val mistakes = analyzed.count { it.classification in MoveClassification.suboptimal }
+        val blunders = analyzed.count { it.classification == MoveClassification.BLUNDER || it.classification == MoveClassification.MISS }
+        val greats = analyzed.count { it.classification == MoveClassification.GREAT || it.classification == MoveClassification.BRILLIANT }
         val avgLoss: Double = AccuracyCalculator.acpl(analyzed)
         val whiteAcc = whiteReport.accuracy
         val blackAcc = blackReport.accuracy
@@ -110,39 +90,30 @@ private fun ChessLensApp() {
         when {
             blunders >= 2 -> {
                 leakTitle = "Avoiding tactical blunders"
-                leakSubtitle =
-                    "You had $blunders tactical drops in this review (${Formatters.acpl(avgLoss)} ACPL). Slow down on forcing lines."
+                leakSubtitle = "You had $blunders tactical drops in this review (${Formatters.acpl(avgLoss)} ACPL). Slow down on forcing lines."
             }
             mistakes >= 3 -> {
                 leakTitle = "Finishing won games"
-                leakSubtitle =
-                    "You had a winning advantage in multiple positions and let $mistakes mistakes slip. Convert advantages cleanly."
+                leakSubtitle = "You had a winning advantage in multiple positions and let $mistakes mistakes slip. Convert advantages cleanly."
             }
             greats >= 4 -> {
                 leakTitle = "Building on your tactical wins"
-                leakSubtitle =
-                    "You found $greats critical/best sequences. Keep converting small edges into winning endgames."
+                leakSubtitle = "You found $greats critical/best sequences. Keep converting small edges into winning endgames."
             }
             else -> {
                 leakTitle = "Keeping your pieces safe"
-                leakSubtitle =
-                    "Solid accuracy (${Formatters.acpl(avgLoss)} ACPL). Focus on spotting opponent threats earlier."
+                leakSubtitle = "Solid accuracy (${Formatters.acpl(avgLoss)} ACPL). Focus on spotting opponent threats earlier."
             }
         }
 
         val safeScore = (1.0 - (avgLoss / 200.0)).toFloat().coerceIn(0.25f, 0.95f)
         val threatScore = (1f - (blunders * 0.12f)).coerceIn(0.25f, 0.92f)
-        val punishScore = (0.55f + (analyzed.count {
-            it.classification == MoveClassification.BEST
-        } / 50f)).coerceIn(0.30f, 0.95f)
+        val punishScore = (0.55f + (analyzed.count { it.classification == MoveClassification.BEST } / 50f)).coerceIn(0.30f, 0.95f)
         val openingScore = (whiteAcc.toFloat() / 100f).coerceIn(0.35f, 0.95f)
         val conversionScore = (1f - (mistakes * 0.08f)).coerceIn(0.30f, 0.90f)
         val clockScore = (blackAcc.toFloat() / 100f).coerceIn(0.35f, 0.92f)
 
-        val baseRating = selectedGame.whiteRating
-            ?: selectedGame.blackRating
-            ?: whiteReport.gameRating
-            ?: 1099
+        val baseRating = selectedGame.whiteRating ?: selectedGame.blackRating ?: whiteReport.gameRating ?: 1099
 
         insightsSummary = InsightsSummary(
             currentRating = baseRating,
@@ -174,8 +145,8 @@ private fun ChessLensApp() {
         val whiteCounts = whiteMoves.groupingBy { it.classification }.eachCount()
         val blackCounts = blackMoves.groupingBy { it.classification }.eachCount()
 
-        val whiteAcc = AccuracyCalculator.gameAccuracy(whiteMoves)
-        val blackAcc = AccuracyCalculator.gameAccuracy(blackMoves)
+        val whiteAcc = AccuracyCalculator.gameAccuracyForSide(list, whiteSide = true)
+        val blackAcc = AccuracyCalculator.gameAccuracyForSide(list, whiteSide = false)
 
         val whiteWon = game.result == GameResult.WHITE_WIN
         val blackWon = game.result == GameResult.BLACK_WIN
@@ -183,45 +154,27 @@ private fun ChessLensApp() {
         val blackLost = game.result == GameResult.WHITE_WIN
 
         val whiteGameRating = RatingEstimator.estimate(
-            accuracy = whiteAcc,
-            counts = whiteCounts,
-            won = whiteWon,
-            lost = whiteLost,
-            opponentRating = game.blackRating,
-            playerRating = game.whiteRating
+            accuracy = whiteAcc, counts = whiteCounts, won = whiteWon, lost = whiteLost,
+            opponentRating = game.blackRating, playerRating = game.whiteRating
         )
         val blackGameRating = RatingEstimator.estimate(
-            accuracy = blackAcc,
-            counts = blackCounts,
-            won = blackWon,
-            lost = blackLost,
-            opponentRating = game.whiteRating,
-            playerRating = game.blackRating
+            accuracy = blackAcc, counts = blackCounts, won = blackWon, lost = blackLost,
+            opponentRating = game.whiteRating, playerRating = game.blackRating
         )
 
         whiteReport = PlayerReport(
-            playerName = game.white.ifBlank { "White" },
-            color = "white",
-            rating = game.whiteRating,
-            gameRating = whiteGameRating,
-            accuracy = whiteAcc,
-            acpl = AccuracyCalculator.acpl(whiteMoves),
-            moveCount = whiteMoves.size,
-            classificationCounts = whiteCounts,
-            evalGraph = EvalGraphUtils.toWhitePerspective(list),
-            moveAnalyses = list
+            playerName = game.white.ifBlank { "White" }, color = "white",
+            rating = game.whiteRating, gameRating = whiteGameRating,
+            accuracy = whiteAcc, acpl = AccuracyCalculator.acpl(whiteMoves),
+            moveCount = whiteMoves.size, classificationCounts = whiteCounts,
+            evalGraph = EvalGraphUtils.toWhitePerspective(list), moveAnalyses = list
         )
         blackReport = PlayerReport(
-            playerName = game.black.ifBlank { "Black" },
-            color = "black",
-            rating = game.blackRating,
-            gameRating = blackGameRating,
-            accuracy = blackAcc,
-            acpl = AccuracyCalculator.acpl(blackMoves),
-            moveCount = blackMoves.size,
-            classificationCounts = blackCounts,
-            evalGraph = EvalGraphUtils.toWhitePerspective(list),
-            moveAnalyses = list
+            playerName = game.black.ifBlank { "Black" }, color = "black",
+            rating = game.blackRating, gameRating = blackGameRating,
+            accuracy = blackAcc, acpl = AccuracyCalculator.acpl(blackMoves),
+            moveCount = blackMoves.size, classificationCounts = blackCounts,
+            evalGraph = EvalGraphUtils.toWhitePerspective(list), moveAnalyses = list
         )
         recomputeInsights()
     }
@@ -238,11 +191,7 @@ private fun ChessLensApp() {
         scope.launch {
             val savedFromDb = if (game.id > 0) {
                 withContext(Dispatchers.IO) {
-                    try {
-                        db.getMoveAnalyses(game.id)
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
+                    try { db.getMoveAnalyses(game.id) } catch (_: Exception) { emptyList() }
                 }
             } else emptyList()
 
@@ -251,11 +200,7 @@ private fun ChessLensApp() {
                     analysisStatus = "Loaded saved Stockfish review (${savedFromDb.size} plies)"
                     savedFromDb
                 }
-                game.moves.isNotEmpty() || game.pgn.isNotBlank() -> {
-                    api.buildProvisionalAnalyses(game).ifEmpty {
-                        MockData.sampleAnalyses
-                    }
-                }
+                game.moves.isNotEmpty() || game.pgn.isNotBlank() -> api.buildProvisionalAnalyses(game).ifEmpty { MockData.sampleAnalyses }
                 else -> MockData.sampleAnalyses
             }
             applyAnalyses(game, finalAnalyses)
@@ -264,19 +209,10 @@ private fun ChessLensApp() {
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            try {
-                db.cleanupDatabase()
-            } catch (_: Exception) {
-            }
-        }
+        withContext(Dispatchers.IO) { try { db.cleanupDatabase() } catch (_: Exception) {} }
         val profile = db.getUserProfile()
-        if (profile.username.isNotBlank()) {
-            username = profile.username
-        }
-        if (!profile.isFirstLaunch) {
-            platform = profile.platform
-        }
+        if (profile.username.isNotBlank()) username = profile.username
+        if (!profile.isFirstLaunch) platform = profile.platform
         val saved = db.getAllGames(50)
         if (saved.isNotEmpty()) {
             games = saved
@@ -285,27 +221,13 @@ private fun ChessLensApp() {
     }
 
     fun fetchAndSave() {
-        if (username.isBlank()) {
-            statusMessage = "Enter a username first"
-            return
-        }
-        if (platform == Platform.MANUAL) {
-            statusMessage = "Pick Chess.com or Lichess to fetch games"
-            return
-        }
+        if (username.isBlank()) { statusMessage = "Enter a username first"; return }
+        if (platform == Platform.MANUAL) { statusMessage = "Pick Chess.com or Lichess to fetch games"; return }
 
         scope.launch {
             isLoading = true
             statusMessage = "Fetching ${platform.label} games…"
-
-            db.saveUserProfile(
-                UserProfile(
-                    username = username.trim(),
-                    platform = platform,
-                    isFirstLaunch = false
-                )
-            )
-
+            db.saveUserProfile(UserProfile(username = username.trim(), platform = platform, isFirstLaunch = false))
             val result = api.fetchGames(platform, username.trim(), limit = 30)
             result.onSuccess { fetched ->
                 if (fetched.isNotEmpty()) {
@@ -321,37 +243,27 @@ private fun ChessLensApp() {
             }.onFailure { err ->
                 statusMessage = "Fetch failed: ${err.message ?: "network error"}"
             }
-
             isLoading = false
         }
     }
 
     fun runStockfishAnalysis(depth: Int) {
-        if (isAnalyzing) {
-            engine.cancelAnalysis()
-        }
+        if (isAnalyzing) engine.cancelAnalysis()
         val gameToAnalyze = selectedGame
         scope.launch {
             isAnalyzing = true
             analysisProgress = 0f
-            analysisStatus = if (depth <= 13) {
-                "Fast pass: 90k nodes/position (MultiPV 3)…"
-            } else {
-                "Fast pass + symmetric deep pass (${if (depth >= 18) "900k" else "700k"} nodes on critical positions)…"
-            }
+            analysisStatus = if (depth <= 13) "Fast pass: depth 12, 220ms/position (MultiPV 3)…"
+            else "Fast pass (d12) + deep pass (d$depth/${if (depth >= 18) "900ms" else "600ms"}) on critical positions…"
             try {
                 val results = engine.analyzeGame(
-                    game = gameToAnalyze,
-                    depth = depth,
+                    game = gameToAnalyze, depth = depth,
                     playerRating = gameToAnalyze.whiteRating ?: gameToAnalyze.blackRating,
                     onProgress = { prog ->
-                        val fraction = if (prog.totalPlies > 0) {
-                            prog.currentPly.toFloat() / prog.totalPlies.toFloat()
-                        } else 0f
+                        val fraction = if (prog.totalPlies > 0) prog.currentPly.toFloat() / prog.totalPlies.toFloat() else 0f
                         scope.launch(Dispatchers.Main) {
                             analysisProgress = fraction
-                            analysisStatus =
-                                "Move ${prog.currentPly}/${prog.totalPlies} • ${prog.latestMoveSan}"
+                            analysisStatus = "Move ${prog.currentPly}/${prog.totalPlies} • ${prog.latestMoveSan}"
                         }
                     }
                 )
@@ -361,8 +273,7 @@ private fun ChessLensApp() {
                             try {
                                 db.saveMoveAnalyses(gameToAnalyze.id, results)
                                 db.markGameAnalyzed(gameToAnalyze.id)
-                            } catch (_: Exception) {
-                            }
+                            } catch (_: Exception) {}
                         }
                     }
                     withContext(Dispatchers.Main) {
@@ -371,22 +282,14 @@ private fun ChessLensApp() {
                         analysisStatus = "Done — analyzed ${results.size} plies (depth $depth)"
                     }
                 } else {
-                    withContext(Dispatchers.Main) {
-                        analysisStatus = "No moves to analyze"
-                    }
+                    withContext(Dispatchers.Main) { analysisStatus = "No moves to analyze" }
                 }
             } catch (_: CancellationException) {
-                withContext(Dispatchers.Main) {
-                    analysisStatus = "Analysis cancelled"
-                }
+                withContext(Dispatchers.Main) { analysisStatus = "Analysis cancelled" }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    analysisStatus = "Engine error: ${e.message ?: "unknown"}"
-                }
+                withContext(Dispatchers.Main) { analysisStatus = "Engine error: ${e.message ?: "unknown"}" }
             } finally {
-                withContext(Dispatchers.Main) {
-                    isAnalyzing = false
-                }
+                withContext(Dispatchers.Main) { isAnalyzing = false }
             }
         }
     }
@@ -394,27 +297,21 @@ private fun ChessLensApp() {
     Scaffold(
         containerColor = ChessLensTheme.Background,
         bottomBar = {
-            NavigationBar(
-                containerColor = ChessLensTheme.Surface,
-                tonalElevation = 0.dp
-            ) {
+            NavigationBar(containerColor = ChessLensTheme.Surface, tonalElevation = 0.dp) {
                 BottomTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = currentTab == tab,
                         onClick = { currentTab = tab },
                         icon = {
                             Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = if (currentTab == tab) ChessLensTheme.Gold
-                                else ChessLensTheme.TextSecondary
+                                imageVector = tab.icon, contentDescription = tab.label,
+                                tint = if (currentTab == tab) ChessLensTheme.Gold else ChessLensTheme.TextSecondary
                             )
                         },
                         label = {
                             Text(
                                 text = tab.label,
-                                color = if (currentTab == tab) ChessLensTheme.Gold
-                                else ChessLensTheme.TextSecondary,
+                                color = if (currentTab == tab) ChessLensTheme.Gold else ChessLensTheme.TextSecondary,
                                 fontSize = 11.sp
                             )
                         }
@@ -424,10 +321,7 @@ private fun ChessLensApp() {
         }
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(ChessLensTheme.Background)
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize().background(ChessLensTheme.Background).padding(innerPadding)
         ) {
             when (currentTab) {
                 BottomTab.HOME -> HomeScreen(
@@ -444,9 +338,7 @@ private fun ChessLensApp() {
                             openGameForReview(games.first())
                         }
                     },
-                    onOpenSampleReview = {
-                        openGameForReview(MockData.sampleGame)
-                    },
+                    onOpenSampleReview = { openGameForReview(MockData.sampleGame) },
                     onFetchGames = { fetchAndSave() },
                     onOpenInsights = { currentTab = BottomTab.INSIGHTS },
                     isLoading = isLoading,
@@ -456,9 +348,7 @@ private fun ChessLensApp() {
                 BottomTab.GAMES -> GamesListScreen(
                     games = games.ifEmpty { MockData.sampleGames },
                     playerName = username.ifBlank { "MohChess" },
-                    onSelectGame = { game ->
-                        openGameForReview(game)
-                    },
+                    onSelectGame = { game -> openGameForReview(game) },
                     onRefresh = { fetchAndSave() }
                 )
 

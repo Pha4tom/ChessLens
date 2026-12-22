@@ -24,19 +24,20 @@ enum class MoveClassification(
     val label: String,
     val symbol: String,
     val color: Color,
+    val onColor: Color,
     val sortOrder: Int
 ) {
-    BRILLIANT("Brilliant", "!!", Color(0xFF1BACA6), 0),
-    GREAT("Great", "!", Color(0xFF5C8BB0), 1),
-    TRICKY("Tricky", "!?", Color(0xFF8A64D6), 2),
-    BOOK("Book", "📖", Color(0xFFD5A47D), 3),
-    BEST("Best", "★", Color(0xFF81B64C), 4),
-    EXCELLENT("Excellent", "✓", Color(0xFF96BC4B), 5),
-    GOOD("Good", "✓", Color(0xFF97B2A0), 6),
-    INACCURACY("Inaccuracy", "?!", Color(0xFFF7C631), 7),
-    MISTAKE("Mistake", "?", Color(0xFFE58E26), 8),
-    MISS("Miss", "✕", Color(0xFFFF7769), 9),
-    BLUNDER("Blunder", "??", Color(0xFFFA412D), 10);
+    BRILLIANT("Brilliant", "!!", Color(0xFF00C2B2), Color.White, 0),
+    GREAT("Great", "!", Color(0xFF4C9EE8), Color.White, 1),
+    TRICKY("Tricky", "!?", Color(0xFF9B6BF2), Color.White, 2),
+    BOOK("Book", "B", Color(0xFFD0A67D), Color(0xFF1A1410), 3),
+    BEST("Best", "★", Color(0xFF7CB342), Color.White, 4),
+    EXCELLENT("Excellent", "✓", Color(0xFF9CCC4F), Color.White, 5),
+    GOOD("Good", "✓", Color(0xFF8DA99B), Color.White, 6),
+    INACCURACY("Inaccuracy", "?!", Color(0xFFFFC928), Color(0xFF1A1410), 7),
+    MISTAKE("Mistake", "?", Color(0xFFF08A1C), Color(0xFF1A1410), 8),
+    MISS("Miss", "✕", Color(0xFFFF6F61), Color.White, 9),
+    BLUNDER("Blunder", "??", Color(0xFFEE3E33), Color.White, 10);
 
     companion object {
         val suboptimal: List<MoveClassification> =
