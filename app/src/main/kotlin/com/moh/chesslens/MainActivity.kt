@@ -66,6 +66,12 @@ private fun ChessLensApp() {
 
     var games by remember { mutableStateOf<List<ChessGame>>(emptyList()) }
     var selectedGame by remember { mutableStateOf(MockData.sampleGame) }
+    var pinnedIds by remember { mutableStateOf(PinnedGamesStore.getPinnedIds(context)) }
+    var pinnedGames by remember { mutableStateOf<List<ChessGame>>(emptyList()) }
+    // Loaded by ID, so pins stay visible whichever account is active.
+    LaunchedEffect(pinnedIds, games) {
+        pinnedGames = pinnedIds.mapNotNull { db.getGameById(it) }.sortedByDescending { it.date }
+    }
     var analyses by remember { mutableStateOf<List<MoveAnalysis>>(emptyList()) }
     var whiteReport by remember {
         mutableStateOf(PlayerReport(playerName = "White", color = "white", gameRating = 0))
@@ -515,6 +521,9 @@ private fun ChessLensApp() {
                     summaries = summaries,
                     playerName = username.ifBlank { "MohChess" },
                     onSelectGame = { game -> openGameForReview(game) },
+                    pinnedGames = pinnedGames,
+                    pinnedIds = pinnedIds,
+                    onTogglePin = { game -> pinnedIds = PinnedGamesStore.togglePin(context, game.id) },
                     onRefresh = { fetchAndSave() }
                 )
 

@@ -262,11 +262,15 @@ object AccuracyCalculator {
         return (100.0 * base.pow(4.5)).coerceIn(0.0, 100.0)
     }
 
-    private const val EXP_SCALE = 103.1668
-private const val EXP_DECAY = 0.081
-private const val EXP_OFFSET = 3.1669
-private const val POWER_FLOOR = 5.0
-private const val POWER_MEAN_P = 0.3
+        private const val EXP_SCALE = 103.1668
+    private const val EXP_DECAY = 0.079
+    private const val EXP_OFFSET = 3.1669
+    private const val POWER_FLOOR = 8.0
+    private const val POWER_MEAN_P = 0.65
+        private const val LENGTH_REF_MOVES = 35.0
+    private const val LENGTH_SCALE = 1.02
+    private const val LENGTH_ALPHA = 0.40
+    
 
     fun perMoveFromLoss(loss: Double): Double {
         val dropPct = max(0.0, loss * 100.0)
@@ -292,12 +296,13 @@ private const val POWER_MEAN_P = 0.3
         if (sideMoves.none { it.isAnalyzed }) return 0.0
         val counted = sideMoves.filter { it.isAnalyzed && !it.isBookMove && !it.isForcedMove }
         if (counted.isEmpty()) return 100.0
-
-        val floor = 5.0
-        val p = 0.3
-        val sum = counted.sumOf { max(it.accuracy, floor).pow(p) }
+        
+        val sum = counted.sumOf { max(it.accuracy, POWER_FLOOR).pow(POWER_MEAN_P) }
         val mean = sum / counted.size
-        return mean.pow(1.0 / p).coerceIn(0.0, 100.0)
+                val raw = mean.pow(1.0 / POWER_MEAN_P).coerceIn(0.0, 100.0)
+        val lengthFactor = (counted.size.toDouble() / LENGTH_REF_MOVES).pow(LENGTH_ALPHA)
+        return (100.0 - (100.0 - raw) * LENGTH_SCALE * lengthFactor).coerceIn(0.0, 100.0)
+
     }
 
     fun gameAccuracy(moves: List<MoveAnalysis>, rating: Int? = null): Double {
@@ -315,10 +320,10 @@ private const val POWER_MEAN_P = 0.3
 }
 
 object MoveClassifier {
-    const val T_EXCELLENT = 0.020
-const val T_GOOD = 0.042
-const val T_INACCURACY = 0.075
-const val T_MISTAKE = 0.220
+    const val T_EXCELLENT = 0.025
+    const val T_GOOD = 0.042
+    const val T_INACCURACY = 0.065
+    const val T_MISTAKE = 0.200
 
     fun classify(
         evalBeforeCp: Int?,
@@ -345,11 +350,16 @@ const val T_MISTAKE = 0.220
 object RatingEstimator {
     private const val MIN_RATING = 100
     private const val MAX_RATING = 3200
+    private const val DEFAULT_ANCHOR = 1200.0
+    private const val PLAYER_WEIGHT = 0.60
+    private const val OPPONENT_WEIGHT = 0.40
     private const val BASE_ACC_CENTER = 80.0
-    private const val RATING_PER_ACC_POINT = 36.0
-    private const val WIN_BONUS = 220.0
-    private const val LOSS_PENALTY = -240.0
-    private const val MAX_DELTA_FROM_ELO = 800.0
+    private const val RATING_PER_ACC_POINT = 44.0
+    private const val WIN_BONUS = 150.0
+    private const val LOSS_PENALTY = -150.0
+    private const val BLUNDER_PENALTY = 120.0
+    private const val MISS_PENALTY = 35.0
+    private const val MAX_DELTA_FROM_ELO = 850.0
 
     fun estimate(
         accuracy: Double,
@@ -359,22 +369,29 @@ object RatingEstimator {
         opponentRating: Int? = null,
         playerRating: Int? = null
     ): Int {
-        val anchor = when {
+        val anchor: Double = when {
+            playerRating != null && playerRating > 0 && opponentRating != null && opponentRating > 0 ->
+                PLAYER_WEIGHT * playerRating + OPPONENT_WEIGHT * opponentRating
             playerRating != null && playerRating > 0 -> playerRating.toDouble()
             opponentRating != null && opponentRating > 0 -> opponentRating.toDouble()
-            else -> 1200.0
+            else -> DEFAULT_ANCHOR
         }
-        val resultShift = when {
+        val resultShift: Double = when {
             won -> WIN_BONUS
             lost -> LOSS_PENALTY
             else -> 0.0
         }
-        val accShift = (accuracy - BASE_ACC_CENTER) * RATING_PER_ACC_POINT
-        val delta = (accShift + resultShift).coerceIn(-MAX_DELTA_FROM_ELO, MAX_DELTA_FROM_ELO)
-        val raw = anchor + delta
+        val blunders = counts[MoveClassification.BLUNDER] ?: 0
+        val misses = counts[MoveClassification.MISS] ?: 0
+        val movePenalty = (blunders * BLUNDER_PENALTY) + (misses * MISS_PENALTY)
+        val accShift: Double = (accuracy - BASE_ACC_CENTER) * RATING_PER_ACC_POINT
+        val delta: Double = (accShift + resultShift - movePenalty).coerceIn(-MAX_DELTA_FROM_ELO, MAX_DELTA_FROM_ELO)
+        val raw: Double = anchor + delta
         return ((raw / 50.0).roundToInt() * 50).coerceIn(MIN_RATING, MAX_RATING)
     }
 }
+
+
 
 object PgnParser {
     data class ParsedGame(

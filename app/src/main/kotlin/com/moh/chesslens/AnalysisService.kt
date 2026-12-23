@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.os.PowerManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 
 class AnalysisService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -17,19 +19,28 @@ class AnalysisService : Service() {
         createChannel(this)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        try {
-            startForeground(NOTIF_ID, buildNotification(this, 0f, "Analyzing game…"))
-        } catch (_: Exception) {}
-        try {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ChessLens:analysis").apply {
-                setReferenceCounted(false)
-                acquire(15 * 60 * 1000L)
-            }
-        } catch (_: Exception) {}
-        return START_NOT_STICKY
+    
+override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val notification = buildNotification(this, 0f, "Analyzing game…")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startForeground(
+            NOTIF_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+    } else {
+        startForeground(NOTIF_ID, notification)
     }
+    try {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ChessLens:analysis").apply {
+            setReferenceCounted(false)
+            acquire(15 * 60 * 1000L)
+        }
+    } catch (_: Exception) {}
+    return START_NOT_STICKY
+}
+
 
     override fun onDestroy() {
         try { wakeLock?.release() } catch (_: Exception) {}

@@ -325,15 +325,19 @@ fun GamesListScreen(
     summaries: Map<Long, GameSummary> = emptyMap(),
     playerName: String,
     onSelectGame: (ChessGame) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    pinnedGames: List<ChessGame> = emptyList(),
+    pinnedIds: Set<Long> = emptySet(),
+    onTogglePin: (ChessGame) -> Unit = {}
 ) {
     var filter by remember { mutableStateOf("All") }
     val filters = listOf("All", "Bullet", "Blitz", "Rapid")
     val filtered = remember(games, filter) {
         if (filter == "All") games else games.filter { classifySpeed(it.timeControl) == filter }
     }
-    val dateGroups = remember(filtered) {
-        filtered.groupBy { dateGroupKey(it.date) }.toSortedMap(compareByDescending { it })
+    val dateGroups = remember(filtered, pinnedGames) {
+        val shownAsPinned = pinnedGames.map { it.id }.toSet()
+        filtered.filterNot { it.id in shownAsPinned }.groupBy { dateGroupKey(it.date) }.toSortedMap(compareByDescending { it })
     }
 
     LazyColumn(
@@ -411,6 +415,24 @@ fun GamesListScreen(
         val knownGroups = dateGroups.filterKeys { it != "Unknown" && it.length >= 10 }
         val unknownGames = dateGroups["Unknown"].orEmpty()
 
+        if (pinnedGames.isNotEmpty()) {
+            item {
+                Text("★ Pinned", color = ChessLensTheme.Gold,
+                    fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+            }
+            items(pinnedGames, key = { it.id }) { game ->
+                GameRowCard(
+                    game = game,
+                    playerName = playerName,
+                    summary = summaries[game.id],
+                    onClick = { onSelectGame(game) },
+                    isPinned = game.id in pinnedIds,
+                    onTogglePin = { onTogglePin(game) }
+                )
+            }
+        }
+
         knownGroups.forEach { (dateKey, dateGames) ->
             item {
                 Text(formatDateHeader(dateKey), color = ChessLensTheme.TextSecondary,
@@ -422,7 +444,9 @@ fun GamesListScreen(
                     game = game,
                     playerName = playerName,
                     summary = summaries[game.id],
-                    onClick = { onSelectGame(game) }
+                    onClick = { onSelectGame(game) },
+                    isPinned = game.id in pinnedIds,
+                    onTogglePin = { onTogglePin(game) }
                 )
             }
         }
@@ -437,7 +461,9 @@ fun GamesListScreen(
                     game = game,
                     playerName = playerName,
                     summary = summaries[game.id],
-                    onClick = { onSelectGame(game) }
+                    onClick = { onSelectGame(game) },
+                    isPinned = game.id in pinnedIds,
+                    onTogglePin = { onTogglePin(game) }
                 )
             }
         }
@@ -519,7 +545,9 @@ private fun GameRowCard(
     game: ChessGame,
     playerName: String,
     summary: GameSummary?,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    isPinned: Boolean,
+    onTogglePin: () -> Unit
 ) {
     val isPlayerWhite = game.white.equals(playerName, ignoreCase = true)
     val isPlayerBlack = game.black.equals(playerName, ignoreCase = true)
@@ -557,6 +585,16 @@ private fun GameRowCard(
                 Text("${formatTimeControl(game.timeControl)} • ${game.platform.label}",
                     color = ChessLensTheme.TextSecondary, fontSize = 12.sp)
             }
+            Box(
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).clickable { onTogglePin() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (isPinned) "★" else "☆",
+                    color = if (isPinned) ChessLensTheme.Gold else ChessLensTheme.TextSecondary,
+                    fontSize = 20.sp
+                )
+            }
             Spacer(Modifier.width(8.dp))
             if (summary != null && summary.analyzedPlies > 0) {
                 Column(horizontalAlignment = Alignment.End) {
@@ -586,7 +624,7 @@ fun ReviewScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val soundPlayer = remember(context) { ChessSoundPlayer(context) }
     DisposableEffect(soundPlayer) { onDispose { soundPlayer.release() } }
-    var selectedDepth by remember { mutableStateOf(13) }
+    var selectedDepth by remember { mutableStateOf(18) }
     var boardFlipped by remember { mutableStateOf(false) }
     var showBoardSection by remember { mutableStateOf(true) }
 
