@@ -67,11 +67,14 @@ object AnalysisManager {
                 ) { prog ->
                     if (id != runId) return@analyzeGame
                     val frac = if (prog.totalPlies > 0) prog.currentPly.toFloat() / prog.totalPlies.toFloat() else 0f
-                    _state.value = _state.value.copy(
-                        progress = frac,
-                        status = "Move ${prog.currentPly}/${prog.totalPlies} • ${prog.latestMoveSan}"
-                    )
-                    updateNotifThrottled(app, frac, "Move ${prog.currentPly}/${prog.totalPlies}")
+val currentMove = (prog.currentPly + 1) / 2
+val totalMoves = (prog.totalPlies + 1) / 2
+_state.value = _state.value.copy(
+    progress = frac,
+    status = "Move $currentMove/$totalMoves • ${prog.latestMoveSan}"
+)
+updateNotifThrottled(app, frac, "Move $currentMove/$totalMoves")
+
                 }
                 if (id != runId) return@launch
                 if (results.isNotEmpty()) {

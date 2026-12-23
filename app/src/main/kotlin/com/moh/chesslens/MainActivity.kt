@@ -108,6 +108,156 @@ private fun ChessLensApp() {
         }
     }
 
+    fun filterGamesForAccount(all: List<ChessGame>, user: String, activePlatform: Platform): List<ChessGame> {
+        val cleanUser = user.trim().lowercase()
+        if (cleanUser.isEmpty() || activePlatform == Platform.MANUAL) return all
+        return all.filter { g ->
+            g.platform == activePlatform &&
+                (g.white.trim().lowercase() == cleanUser || g.black.trim().lowercase() == cleanUser)
+        }
+    }
+
+    fun refreshInsights() {
+        scope.launch {
+            val ids = db.getAllAnalyzedGameIds()
+            val profile = db.getUserProfile()
+            val user = profile.username.trim().lowercase()
+            var totalMoves = 0
+            var blunders = 0
+            var mistakes = 0
+            var misses = 0
+            var openingMoves = 0
+            var openingAccSum = 0.0
+            var endgameMoves = 0
+            var endgameAccSum = 0.0
+            var winningGames = 0
+            var convertedGames = 0
+            var wins = 0
+            var draws = 0
+            var losses = 0
+            var accSum = 0.0
+            var countedGames = 0
+            var latestRating = 0
+            val worstGames = mutableListOf<Pair<Int, String>>()
+
+            for (id in ids) {
+                if (countedGames == 20) break
+                val g = db.getGameById(id) ?: continue
+                if (filterGamesForAccount(listOf(g), profile.username, profile.platform).isEmpty()) continue
+                val list = db.getMoveAnalyses(id).filter { it.isAnalyzed }
+                if (list.isEmpty()) continue
+
+                val isWhite = if (user.isNotEmpty() && g.black.trim().lowercase() == user) {
+                    false
+                } else {
+                    true
+                }
+                val playerMoves = list.filter { (it.ply % 2 == 1) == isWhite && !it.isBookMove && !it.isForcedMove }
+                if (playerMoves.isEmpty()) continue
+
+                countedGames++
+                accSum += AccuracyCalculator.gameAccuracyForSide(list, isWhite)
+
+                val rating = if (isWhite) g.whiteRating else g.blackRating
+                if (latestRating == 0 && rating != null && rating > 0) latestRating = rating
+
+                val won = (isWhite && g.result == GameResult.WHITE_WIN) || (!isWhite && g.result == GameResult.BLACK_WIN)
+                val draw = g.result == GameResult.DRAW
+                when {
+                    won -> wins++
+                    draw -> draws++
+                    else -> losses++
+                }
+
+                val gameBlunders = playerMoves.count { it.classification == MoveClassification.BLUNDER }
+                val gameMistakes = playerMoves.count { it.classification == MoveClassification.MISTAKE }
+                val gameMisses = playerMoves.count { it.classification == MoveClassification.MISS }
+                blunders += gameBlunders
+                mistakes += gameMistakes
+                misses += gameMisses
+                totalMoves += playerMoves.size
+
+                val errCount = gameBlunders + gameMistakes + gameMisses
+                if (errCount > 0) {
+                    worstGames.add(errCount to "${g.white.ifBlank { "White" }} vs ${g.black.ifBlank { "Black" }}")
+                }
+
+                playerMoves.filter { it.moveNumber <= 10 }.forEach {
+                    openingMoves++
+                    openingAccSum += it.accuracy
+                }
+                playerMoves.filter { it.moveNumber >= 25 }.forEach {
+                    endgameMoves++
+                    endgameAccSum += it.accuracy
+                }
+
+                val wasWinning = playerMoves.any {
+                    (it.evalAfterCp ?: 0) >= 200 || (it.mateInAfter != null && it.mateInAfter > 0)
+                }
+                if (wasWinning) {
+                    winningGames++
+                    if (won) convertedGames++
+                }
+            }
+
+            if (countedGames == 0) {
+                insightsSummary = InsightsSummary()
+                return@launch
+            }
+
+            val currentRating = if (latestRating > 0) latestRating else 1000
+            val targetRating = (((currentRating + 200) / 100) * 100).coerceAtMost(2400)
+            val movesDenom = totalMoves.coerceAtLeast(1).toFloat()
+
+            val safeScore = (1f - (blunders / movesDenom) * 8f).coerceIn(0.15f, 1f)
+            val threatScore = (1f - (mistakes / movesDenom) * 4f).coerceIn(0.15f, 1f)
+            val punishScore = (1f - (misses / movesDenom) * 6f).coerceIn(0.15f, 1f)
+            val openingScore = if (openingMoves > 0) ((openingAccSum / openingMoves) / 100.0).toFloat().coerceIn(0.15f, 1f) else 0.7f
+            val conversionScore = when {
+                winningGames > 0 -> (convertedGames.toFloat() / winningGames).coerceIn(0.15f, 1f)
+                endgameMoves > 0 -> ((endgameAccSum / endgameMoves) / 100.0).toFloat().coerceIn(0.15f, 1f)
+                else -> 0.7f
+            }
+
+            val rows = listOf(
+                "Keeping your pieces safe" to safeScore,
+                "Avoiding mistakes" to threatScore,
+                "Punishing their mistakes" to punishScore,
+                "The first ten moves" to openingScore,
+                "Winning won games" to conversionScore
+            )
+            val weakest = rows.minByOrNull { it.second } ?: rows.first()
+            val worstGame = worstGames.maxByOrNull { it.first }?.second
+
+            val plan = buildList {
+                add("1. Focus on ${weakest.first.lowercase()} (${(weakest.second * 100).toInt()}% score)")
+                if (worstGame != null) add("2. Replay critical moves from $worstGame")
+                if (blunders > 0) add("3. Pause 5 seconds for checks, captures & threats before moving ($blunders blunders)")
+                else add("3. Practice conversion endgames from your last $countedGames games")
+                if (misses > 0) add("4. Drill 15 min tactics to spot missed wins ($misses misses)")
+            }
+
+            insightsSummary = InsightsSummary(
+                currentRating = currentRating,
+                targetRating = targetRating,
+                gamesAnalyzed = countedGames,
+                avgAccuracy = accSum / countedGames,
+                wins = wins,
+                draws = draws,
+                losses = losses,
+                biggestLeakTitle = weakest.first,
+                biggestLeakSubtitle = "$blunders blunders, $mistakes mistakes, and $misses misses across your moves.",
+                reportRows = rows,
+                dailyPlan = plan,
+                mistakeCount = blunders + mistakes + misses
+            )
+        }
+    }
+
+    LaunchedEffect(currentTab) {
+        if (currentTab == BottomTab.INSIGHTS) refreshInsights()
+    }
+
     fun recomputeInsights() {
         val analyzed = analyses.filter { it.isAnalyzed }
         if (analyzed.isEmpty()) return
@@ -250,7 +400,7 @@ private fun ChessLensApp() {
         val profile = db.getUserProfile()
         if (profile.username.isNotBlank()) username = profile.username
         if (!profile.isFirstLaunch) platform = profile.platform
-        val saved = db.getAllGames(50)
+        val saved = filterGamesForAccount(db.getAllGames(200), username, platform)
         if (saved.isNotEmpty()) {
             games = saved
             selectedGame = saved.first()
@@ -281,10 +431,12 @@ private fun ChessLensApp() {
             result.onSuccess { fetched ->
                 if (fetched.isNotEmpty()) {
                     db.insertGames(fetched)
-                    val fresh = db.getAllGames(50)
+                    val fresh = filterGamesForAccount(db.getAllGames(200), username, platform)
                     games = fresh
-                    selectedGame = fresh.first()
-                    statusMessage = "Loaded ${fresh.size} games from ${platform.label}"
+                    if (fresh.isNotEmpty()) {
+                        selectedGame = fresh.first()
+                    }
+                    statusMessage = "Loaded ${fresh.size} games for ${username.trim()}"
                     refreshSummaries()
                     currentTab = BottomTab.GAMES
                 } else {
@@ -380,7 +532,8 @@ private fun ChessLensApp() {
 
                 BottomTab.INSIGHTS -> InsightsScreen(
                     summary = insightsSummary,
-                    onBackHome = { currentTab = BottomTab.HOME }
+                    onRefresh = { refreshInsights() },
+                    onOpenGames = { currentTab = BottomTab.GAMES }
                 )
             }
         }

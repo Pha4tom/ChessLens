@@ -583,6 +583,9 @@ fun ReviewScreen(
     onRunStockfish: (Int) -> Unit = {}, onCancelStockfish: () -> Unit = {}
 ) {
     var currentPly by remember { mutableStateOf(0) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val soundPlayer = remember(context) { ChessSoundPlayer(context) }
+    DisposableEffect(soundPlayer) { onDispose { soundPlayer.release() } }
     var selectedDepth by remember { mutableStateOf(13) }
     var boardFlipped by remember { mutableStateOf(false) }
     var showBoardSection by remember { mutableStateOf(true) }
@@ -733,13 +736,31 @@ fun ReviewScreen(
 
         if (showBoardSection) {
             Spacer(Modifier.height(8.dp))
-            ChessBoard(
-    fen = currentFen,
-    lastMoveUci = activeAnalysis?.uci,
-    bestMoveUci = activeAnalysis?.bestMoveUci,
-    classification = activeAnalysis?.classification,
-    flipped = boardFlipped
-)
+            val evalPoint = whiteReport.evalGraph.getOrNull(currentPly)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                // Eval bar (22.dp) + gap (8.dp); the square board takes the rest.
+                val boardSize = maxWidth - 30.dp
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(boardSize),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EvalBar(
+                        evalCpWhite = evalPoint?.evalCp ?: 0,
+                        mateInWhite = evalPoint?.mateIn,
+                        flipped = boardFlipped
+                    )
+                    ChessBoard(
+                        fen = currentFen,
+                        lastMoveUci = activeAnalysis?.uci,
+                        bestMoveUci = activeAnalysis?.bestMoveUci,
+                        classification = activeAnalysis?.classification,
+                        flipped = boardFlipped,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
             Row(
@@ -751,14 +772,30 @@ fun ReviewScreen(
                     Text("⏮", color = ChessLensTheme.TextPrimary)
                 }
                 Spacer(Modifier.width(6.dp))
-                OutlinedButton(onClick = { if (currentPly > 0) currentPly-- }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                OutlinedButton(onClick = {
+                    if (currentPly > 0) {
+                        currentPly--
+                        soundPlayer.playForSan(analyses.getOrNull(currentPly - 1)?.san)
+                    }
+                }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                     Text("◀ Prev", color = ChessLensTheme.TextPrimary, fontSize = 12.sp)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(if (currentPly == 0) "Start" else "${currentPly}/${analyses.size}",
-                    color = ChessLensTheme.Gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                val totalMoves = (analyses.size + 1) / 2
+                val currentMove = (currentPly + 1) / 2
+                Text(
+                    if (currentPly == 0) "Start" else "$currentMove/$totalMoves",
+                    color = ChessLensTheme.Gold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
                 Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = { if (currentPly < analyses.size) currentPly++ }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                OutlinedButton(onClick = {
+                    if (currentPly < analyses.size) {
+                        currentPly++
+                        soundPlayer.playForSan(analyses.getOrNull(currentPly - 1)?.san)
+                    }
+                }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                     Text("Next ▶", color = ChessLensTheme.TextPrimary, fontSize = 12.sp)
                 }
                 Spacer(Modifier.width(6.dp))
@@ -777,7 +814,10 @@ fun ReviewScreen(
                     color = if (selected) ChessLensTheme.SurfaceVariant else ChessLensTheme.Surface,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, if (selected) ChessLensTheme.Gold else ChessLensTheme.Outline),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { currentPly = ply }
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable {
+                        currentPly = ply
+                        soundPlayer.playForSan(move.san)
+                    }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -811,31 +851,32 @@ fun ReviewScreen(
 }
 
 data class InsightsSummary(
-    val currentRating: Int = 1099,
-    val biggestLeakTitle: String = "Finishing won games",
-    val biggestLeakSubtitle: String = "You had a winning position in 17 games and won 13 of them.",
-    val reportRows: List<Pair<String, Float>> = listOf(
-        "Keeping your pieces safe" to 0.65f,
-        "Spotting their threats" to 0.55f,
-        "Punishing their mistakes" to 0.72f,
-        "The first ten moves" to 0.78f,
-        "Winning won games" to 0.48f,
-        "The clock" to 0.60f
-    ),
-    val dailyPlan: List<String> = listOf(
-        "1. 15 min Tactics: Knight forks & pins",
-        "2. Review 2 Blitz games from this week",
-        "3. 10 min Endgame: Lucena & Philidor positions",
-        "4. Play 1 slow 15+10 game focusing on conversion"
-    ),
-    val mistakeCount: Int = 6
+    val currentRating: Int = 0,
+    val targetRating: Int = 1200,
+    val gamesAnalyzed: Int = 0,
+    val avgAccuracy: Double = 0.0,
+    val wins: Int = 0,
+    val draws: Int = 0,
+    val losses: Int = 0,
+    val biggestLeakTitle: String = "No analyzed games yet",
+    val biggestLeakSubtitle: String = "Review at least one game to generate real insights.",
+    val reportRows: List<Pair<String, Float>> = emptyList(),
+    val dailyPlan: List<String> = emptyList(),
+    val mistakeCount: Int = 0
 )
 
 @Composable
-fun InsightsScreen(summary: InsightsSummary, onBackHome: () -> Unit = {}) {
+fun InsightsScreen(
+    summary: InsightsSummary,
+    onRefresh: () -> Unit = {},
+    onOpenGames: () -> Unit = {}
+) {
     Column(
-        modifier = Modifier.fillMaxSize().background(ChessLensTheme.Background)
-            .verticalScroll(rememberScrollState()).padding(16.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ChessLensTheme.Background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -843,16 +884,43 @@ fun InsightsScreen(summary: InsightsSummary, onBackHome: () -> Unit = {}) {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             BrandLogo()
-            Text("Refresh", color = ChessLensTheme.TextSecondary, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                modifier = Modifier.clickable { onBackHome() })
+            Text(
+                "Refresh",
+                color = ChessLensTheme.Gold,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                modifier = Modifier.clickable { onRefresh() }
+            )
         }
         Spacer(Modifier.height(16.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(4) {
-                Box(modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(ChessLensTheme.Gold))
+
+        if (summary.gamesAnalyzed == 0) {
+            Surface(
+                color = ChessLensTheme.Surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ChessLensTheme.Outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text("No analyzed games yet", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Open a game in Games and run Stockfish review to build your report from real data.",
+                        color = ChessLensTheme.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = onOpenGames,
+                        colors = ButtonDefaults.buttonColors(containerColor = ChessLensTheme.Gold, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Go to Games", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
+            return@Column
         }
-        Spacer(Modifier.height(18.dp))
 
         Surface(color = Color(0xFFF5EFE0), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -863,21 +931,60 @@ fun InsightsScreen(summary: InsightsSummary, onBackHome: () -> Unit = {}) {
                     Icon(ChessLensIcons.Knight, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(12.dp))
-                Text("Your plan to 2400 is ready.", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                Text(
+                    "Road to ${summary.targetRating} (${summary.gamesAnalyzed} ${if (summary.gamesAnalyzed == 1) "game" else "games"})",
+                    color = Color.Black,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
             }
         }
         Spacer(Modifier.height(14.dp))
-        RatingProgressCard(currentRating = summary.currentRating, targetRating = 2400)
+        RatingProgressCard(currentRating = summary.currentRating, targetRating = summary.targetRating)
+        Spacer(Modifier.height(14.dp))
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(
+                color = ChessLensTheme.Surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ChessLensTheme.Outline),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text("Avg accuracy", color = ChessLensTheme.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("${Formatters.accuracy(summary.avgAccuracy)}%", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Black, fontSize = 26.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text("W ${summary.wins}  D ${summary.draws}  L ${summary.losses}", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
+                }
+            }
+            Surface(
+                color = ChessLensTheme.Surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ChessLensTheme.Outline),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text("Your errors", color = ChessLensTheme.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(summary.mistakeCount.toString(), color = ChessLensTheme.Gold, fontWeight = FontWeight.Black, fontSize = 26.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Mistakes, misses & blunders", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
 
         Surface(
-            color = ChessLensTheme.Surface, shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, ChessLensTheme.Outline), modifier = Modifier.fillMaxWidth()
+            color = ChessLensTheme.Surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ChessLensTheme.Outline),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("What costs you the most", color = ChessLensTheme.TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
-                Text(summary.biggestLeakTitle, color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
+                Text(summary.biggestLeakTitle, color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 21.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(summary.biggestLeakSubtitle, color = ChessLensTheme.TextSecondary, fontSize = 13.sp)
             }
@@ -885,75 +992,56 @@ fun InsightsScreen(summary: InsightsSummary, onBackHome: () -> Unit = {}) {
         Spacer(Modifier.height(14.dp))
 
         Surface(
-            color = ChessLensTheme.Surface, shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, ChessLensTheme.Outline), modifier = Modifier.fillMaxWidth()
+            color = ChessLensTheme.Surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ChessLensTheme.Outline),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Your report", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("From your last 20 games", color = ChessLensTheme.TextSecondary, fontSize = 12.sp)
-                    }
-                    Text("🔒", fontSize = 14.sp)
-                }
+                Text("Your report", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "From your last ${summary.gamesAnalyzed} analyzed ${if (summary.gamesAnalyzed == 1) "game" else "games"}",
+                    color = ChessLensTheme.TextSecondary,
+                    fontSize = 12.sp
+                )
                 Spacer(Modifier.height(14.dp))
                 summary.reportRows.forEach { (label, score) ->
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(label, color = ChessLensTheme.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1.1f))
+                    val pct = (score * 100f).toInt().coerceIn(0, 100)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, color = ChessLensTheme.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1.2f))
                         Spacer(Modifier.width(10.dp))
-                        Box(modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(ChessLensTheme.SurfaceVariant)) {
-                            Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(score.coerceIn(0.1f, 1f))
-                                .clip(RoundedCornerShape(4.dp)).background(ChessLensTheme.Gold.copy(alpha = 0.85f)))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ChessLensTheme.SurfaceVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(score.coerceIn(0.05f, 1f))
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(ChessLensTheme.Gold.copy(alpha = 0.85f))
+                            )
                         }
+                        Spacer(Modifier.width(8.dp))
+                        Text("$pct%", color = ChessLensTheme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(
-                color = ChessLensTheme.Surface, shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, ChessLensTheme.Outline), modifier = Modifier.weight(1f)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Daily plan", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("🔒", fontSize = 12.sp)
-                    }
-                    Text("Built from your games", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
-                    Spacer(Modifier.height(10.dp))
-                    summary.dailyPlan.take(2).forEach { task ->
-                        Text("• $task", color = ChessLensTheme.TextSecondary, fontSize = 11.sp, lineHeight = 16.sp)
-                        Spacer(Modifier.height(4.dp))
-                    }
-                }
-            }
-            Surface(
-                color = ChessLensTheme.Surface, shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, ChessLensTheme.Outline), modifier = Modifier.weight(1f)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Your mistakes", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("🔒", fontSize = 12.sp)
-                    }
-                    Text("To fix on the board", color = ChessLensTheme.TextSecondary, fontSize = 11.sp)
-                    Spacer(Modifier.height(10.dp))
-                    Text(summary.mistakeCount.toString(), color = ChessLensTheme.Gold, fontWeight = FontWeight.Black, fontSize = 34.sp)
-                }
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        Text("Daily training tasks", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("Daily training plan", color = ChessLensTheme.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         Spacer(Modifier.height(6.dp))
         summary.dailyPlan.forEach { task ->
             Surface(
-                color = ChessLensTheme.Surface, shape = RoundedCornerShape(12.dp),
+                color = ChessLensTheme.Surface,
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, ChessLensTheme.Outline),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
             ) {

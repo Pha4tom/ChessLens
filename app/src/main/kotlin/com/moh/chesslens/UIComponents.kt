@@ -1,7 +1,15 @@
 package com.moh.chesslens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -54,6 +62,9 @@ private const val ARROW_HEAD_LENGTH_FRACTION = 0.48f
 private const val ARROW_HEAD_WIDTH_FRACTION = 0.44f
 private const val ARROW_START_INSET_FRACTION = 0.24f
 private const val NUMBER_ANIM_DURATION_MS = 800
+private const val SLIDE_ANIM_DURATION_MS = 150
+private const val BADGE_POP_INITIAL_SCALE = 0.35f
+private const val CLASS_SQUARE_TINT_ALPHA = 0.55f
 
 object ChessLensIcons {
     val Home: ImageVector by lazy {
@@ -367,22 +378,48 @@ fun AccuracyReportHeader(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                whiteName,
-                color = ChessLensTheme.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Start
-            )
-            Text(
-                blackName,
-                color = ChessLensTheme.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.End
-            )
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(
+                    whiteName,
+                    color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xFFF3F4F6))
+                            .border(0.8.dp, ChessLensTheme.Outline, RoundedCornerShape(2.dp))
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("White", color = ChessLensTheme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                Text(
+                    blackName,
+                    color = ChessLensTheme.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Black", color = ChessLensTheme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(5.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xFF1F232B))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(2.dp))
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -589,6 +626,33 @@ fun ChessBoard(
     val boardMatrix = remember(fen) { parseFenToBoard(fen) }
     val fromSq = lastMoveUci?.take(2)?.lowercase()
     val toSq = lastMoveUci?.drop(2)?.take(2)?.lowercase()
+    val moveProgress = remember { Animatable(1f) }
+    val badgeScale = remember { Animatable(1f) }
+    LaunchedEffect(fen, lastMoveUci) {
+        if (lastMoveUci != null && lastMoveUci.length >= 4) {
+            moveProgress.snapTo(0f)
+            moveProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(SLIDE_ANIM_DURATION_MS, easing = FastOutSlowInEasing)
+            )
+        } else {
+            moveProgress.snapTo(1f)
+        }
+    }
+    LaunchedEffect(fen, lastMoveUci, classification) {
+        if (classification != null && classification != MoveClassification.UNANALYZED) {
+            badgeScale.snapTo(BADGE_POP_INITIAL_SCALE)
+            badgeScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        } else {
+            badgeScale.snapTo(1f)
+        }
+    }
     val showBestArrow = !bestMoveUci.isNullOrBlank() &&
         bestMoveUci.length >= 4 &&
         !bestMoveUci.take(4).equals(lastMoveUci?.take(4), ignoreCase = true) &&
@@ -616,8 +680,13 @@ fun ChessBoard(
                         val isLight = (actualRow + actualCol) % 2 == 0
                         val baseColor = if (isLight) LIGHT_SQUARE else DARK_SQUARE
                         val coordColor = if (isLight) DARK_SQUARE else LIGHT_SQUARE
-                        val isHighlighted = squareName == fromSq || squareName == toSq
-                        val squareColor = if (isHighlighted) HIGHLIGHT_TINT.compositeOver(baseColor) else baseColor
+                        val squareColor = when {
+                            squareName == toSq && classification != null && classification != MoveClassification.UNANALYZED ->
+                                classification.color.copy(alpha = CLASS_SQUARE_TINT_ALPHA).compositeOver(baseColor)
+                            squareName == fromSq || squareName == toSq ->
+                                HIGHLIGHT_TINT.compositeOver(baseColor)
+                            else -> baseColor
+                        }
 
                         Box(
                             modifier = Modifier
@@ -627,7 +696,8 @@ fun ChessBoard(
                             contentAlignment = Alignment.Center
                         ) {
                             val piece = boardMatrix[actualRow][actualCol]
-                            if (piece != null) {
+                            val isSlidingDest = squareName == toSq && moveProgress.value < 1f && fromSq != null
+                            if (piece != null && !isSlidingDest) {
                                 val resId = pieceDrawableRes(piece)
                                 if (resId != 0) {
                                     Image(
@@ -661,6 +731,42 @@ fun ChessBoard(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if (fromSq != null && toSq != null && moveProgress.value < 1f) {
+            val startCell = uciToSquareCenter(fromSq, flipped)
+            val endCell = uciToSquareCenter(toSq, flipped)
+            val movingPiece = boardMatrix.getOrNull(
+                if (flipped) 7 - (endCell?.second ?: 0) else (endCell?.second ?: 0)
+            )?.getOrNull(
+                if (flipped) 7 - (endCell?.first ?: 0) else (endCell?.first ?: 0)
+            )
+            if (startCell != null && endCell != null && movingPiece != null) {
+                val resId = pieceDrawableRes(movingPiece)
+                if (resId != 0) {
+                    val t = moveProgress.value
+                    val drawCol = startCell.first + (endCell.first - startCell.first) * t
+                    val drawRow = startCell.second + (endCell.second - startCell.second) * t
+                    Box(
+                        modifier = Modifier
+                            .size(squareSize)
+                            .offset {
+                                IntOffset(
+                                    (drawCol * squareSize.toPx()).roundToInt(),
+                                    (drawRow * squareSize.toPx()).roundToInt()
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(resId),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(PIECE_FILL_FRACTION)
+                        )
                     }
                 }
             }
@@ -719,10 +825,15 @@ fun ChessBoard(
                 ClassificationBadge(
                     classification = classification,
                     size = badgeSize,
-                    modifier = Modifier.offset(
-                        x = xOffset.coerceIn(0.dp, maxWidth - badgeSize),
-                        y = yOffset.coerceIn(0.dp, maxHeight - badgeSize)
-                    )
+                    modifier = Modifier
+                        .offset(
+                            x = xOffset.coerceIn(0.dp, maxWidth - badgeSize),
+                            y = yOffset.coerceIn(0.dp, maxHeight - badgeSize)
+                        )
+                        .graphicsLayer(
+                            scaleX = badgeScale.value,
+                            scaleY = badgeScale.value
+                        )
                 )
             }
         }
@@ -771,4 +882,66 @@ private fun pieceDrawableRes(piece: Char): Int = when (piece) {
     'n' -> R.drawable.piece_bn
     'p' -> R.drawable.piece_bp
     else -> 0
+}
+
+private const val EVAL_BAR_MAX_CP = 600f
+private const val EVAL_BAR_ANIM_MS = 280
+private val EVAL_BAR_WHITE = Color(0xFFEDEEF0)
+private val EVAL_BAR_BLACK = Color(0xFF2B2D35)
+
+@Composable
+fun EvalBar(
+    evalCpWhite: Int,
+    mateInWhite: Int? = null,
+    flipped: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val rawWhiteFraction = when {
+        mateInWhite != null && mateInWhite > 0 -> 1f
+        mateInWhite != null && mateInWhite < 0 -> 0f
+        else -> (0.5f + (evalCpWhite.coerceIn(-EVAL_BAR_MAX_CP.toInt(), EVAL_BAR_MAX_CP.toInt()) / (2f * EVAL_BAR_MAX_CP)))
+            .coerceIn(0.04f, 0.96f)
+    }
+    val whiteFraction by animateFloatAsState(
+        targetValue = rawWhiteFraction,
+        animationSpec = tween(EVAL_BAR_ANIM_MS),
+        label = "eval_bar"
+    )
+    val labelText = when {
+        mateInWhite != null -> "M${kotlin.math.abs(mateInWhite)}"
+        else -> {
+            val pawns = kotlin.math.abs(evalCpWhite) / 100.0
+            if (pawns >= 10.0) "%.0f".format(pawns) else "%.1f".format(pawns)
+        }
+    }
+    val whiteOnBottom = !flipped
+    val whiteWinning = if (mateInWhite != null) mateInWhite > 0 else evalCpWhite >= 0
+
+    BoxWithConstraints(
+        modifier = modifier
+            .width(22.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(6.dp))
+            .background(EVAL_BAR_BLACK)
+            .border(1.dp, ChessLensTheme.Outline, RoundedCornerShape(6.dp))
+    ) {
+        val whiteHeight = maxHeight * whiteFraction
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(whiteHeight)
+                .align(if (whiteOnBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                .background(EVAL_BAR_WHITE)
+        )
+        Text(
+            text = labelText,
+            color = if (whiteWinning) Color(0xFF1F232B) else Color(0xFFF3F4F6),
+            fontSize = 8.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            modifier = Modifier
+                .align(if (whiteWinning == whiteOnBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                .padding(vertical = 3.dp)
+        )
+    }
 }
