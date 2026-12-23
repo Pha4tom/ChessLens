@@ -140,15 +140,16 @@ fun ClassificationBadge(
     Box(
         modifier = modifier
             .size(size)
-            .shadow(2.dp, CircleShape, clip = false)
             .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(bg.lighten(0.10f), bg)))
-            .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape),
+            .background(bg),
         contentAlignment = Alignment.Center
     ) {
         when (classification) {
+            MoveClassification.BRILLIANT -> ExclamationGlyph(fg, size, doubleMark = true)
+            MoveClassification.GREAT -> ExclamationGlyph(fg, size, doubleMark = false)
             MoveClassification.BEST -> StarGlyph(fg, size)
-            MoveClassification.EXCELLENT, MoveClassification.GOOD -> CheckGlyph(fg, size)
+            MoveClassification.EXCELLENT -> ThumbsUpGlyph(fg, size)
+            MoveClassification.GOOD -> CheckGlyph(fg, size)
             MoveClassification.MISS -> CrossGlyph(fg, size)
             MoveClassification.BOOK -> BookGlyph(fg, size)
             else -> DoubleMarkGlyph(classification.symbol, fg, size)
@@ -157,9 +158,60 @@ fun ClassificationBadge(
 }
 
 @Composable
+private fun ExclamationGlyph(color: Color, size: Dp, doubleMark: Boolean) {
+    Canvas(modifier = Modifier.size(size * 0.62f)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * if (doubleMark) 0.16f else 0.21f
+        val xs = if (doubleMark) listOf(w * 0.34f, w * 0.66f) else listOf(w * 0.50f)
+        for (x in xs) {
+            drawLine(
+                color = color,
+                start = Offset(x, h * 0.12f),
+                end = Offset(x, h * 0.58f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = color,
+                radius = stroke * 0.56f,
+                center = Offset(x, h * 0.84f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThumbsUpGlyph(color: Color, size: Dp) {
+    Canvas(modifier = Modifier.size(size * 0.58f)) {
+        val w = this.size.width
+        val h = this.size.height
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.08f, h * 0.44f),
+            size = androidx.compose.ui.geometry.Size(w * 0.22f, h * 0.46f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+        )
+        val fist = Path().apply {
+            moveTo(w * 0.36f, h * 0.46f)
+            lineTo(w * 0.52f, h * 0.14f)
+            cubicTo(w * 0.56f, h * 0.07f, w * 0.67f, h * 0.09f, w * 0.66f, h * 0.20f)
+            lineTo(w * 0.63f, h * 0.40f)
+            lineTo(w * 0.85f, h * 0.40f)
+            cubicTo(w * 0.94f, h * 0.40f, w * 0.97f, h * 0.48f, w * 0.95f, h * 0.56f)
+            lineTo(w * 0.88f, h * 0.82f)
+            cubicTo(w * 0.86f, h * 0.88f, w * 0.81f, h * 0.90f, w * 0.74f, h * 0.90f)
+            lineTo(w * 0.36f, h * 0.90f)
+            close()
+        }
+        drawPath(fist, color)
+    }
+}
+
+@Composable
 private fun DoubleMarkGlyph(symbol: String, color: Color, size: Dp) {
     val fontSize = when (symbol.length) {
-        1 -> size.value * 0.62f
+        1 -> size.value * 0.60f
         2 -> size.value * 0.46f
         else -> size.value * 0.38f
     }
@@ -168,10 +220,9 @@ private fun DoubleMarkGlyph(symbol: String, color: Color, size: Dp) {
         color = color,
         fontSize = fontSize.sp,
         fontWeight = FontWeight.Black,
-        letterSpacing = (-1.2).sp,
+        letterSpacing = (-0.6).sp,
         textAlign = TextAlign.Center,
-        maxLines = 1,
-        style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.25f), Offset(0f, 1f), 1f))
+        maxLines = 1
     )
 }
 
@@ -478,14 +529,25 @@ fun ClassificationBreakdownTable(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                Row(
-                    modifier = Modifier.weight(1.8f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                Box(
+                    modifier = Modifier.weight(1.9f),
+                    contentAlignment = Alignment.Center
                 ) {
-                    ClassificationBadge(classification = cls, size = 28.dp)
-                    Spacer(Modifier.width(9.dp))
-                    Text(cls.label, color = ChessLensTheme.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.width(126.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        ClassificationBadge(classification = cls, size = 26.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            cls.label,
+                            color = ChessLensTheme.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
                 Text(
                     text = bCount.toString(),

@@ -263,8 +263,10 @@ object AccuracyCalculator {
     }
 
     private const val EXP_SCALE = 103.1668
-    private const val EXP_DECAY = 0.04354
-    private const val EXP_OFFSET = 3.1669
+private const val EXP_DECAY = 0.081
+private const val EXP_OFFSET = 3.1669
+private const val POWER_FLOOR = 5.0
+private const val POWER_MEAN_P = 0.3
 
     fun perMoveFromLoss(loss: Double): Double {
         val dropPct = max(0.0, loss * 100.0)
@@ -314,9 +316,9 @@ object AccuracyCalculator {
 
 object MoveClassifier {
     const val T_EXCELLENT = 0.020
-    const val T_GOOD = 0.050
-    const val T_INACCURACY = 0.100
-    const val T_MISTAKE = 0.200
+const val T_GOOD = 0.042
+const val T_INACCURACY = 0.075
+const val T_MISTAKE = 0.220
 
     fun classify(
         evalBeforeCp: Int?,
@@ -341,21 +343,13 @@ object MoveClassifier {
 }
 
 object RatingEstimator {
-    private val anchors = listOf(
-        20.0 to 100.0,
-        40.0 to 250.0,
-        50.0 to 350.0,
-        60.0 to 700.0,
-        65.0 to 880.0,
-        70.0 to 1050.0,
-        75.1 to 1100.0,
-        78.0 to 1360.0,
-        82.0 to 1600.0,
-        85.0 to 1750.0,
-        89.3 to 1950.0,
-        95.0 to 2450.0,
-        99.0 to 2800.0
-    )
+    private const val MIN_RATING = 100
+    private const val MAX_RATING = 3200
+    private const val BASE_ACC_CENTER = 80.0
+    private const val RATING_PER_ACC_POINT = 36.0
+    private const val WIN_BONUS = 220.0
+    private const val LOSS_PENALTY = -240.0
+    private const val MAX_DELTA_FROM_ELO = 800.0
 
     fun estimate(
         accuracy: Double,
@@ -365,29 +359,20 @@ object RatingEstimator {
         opponentRating: Int? = null,
         playerRating: Int? = null
     ): Int {
-        val base = interpolate(accuracy.coerceIn(20.0, 99.0))
-        val resultShift = when { won -> 140.0; lost -> -110.0; else -> 0.0 }
-        val fromAcc = base + resultShift
-        val blended = when {
-            opponentRating != null && opponentRating > 0 -> {
-                val oppAnchor = opponentRating + when { won -> 140.0; lost -> -140.0; else -> 0.0 }
-                0.70 * fromAcc + 0.30 * oppAnchor
-            }
-            playerRating != null && playerRating > 0 -> 0.80 * fromAcc + 0.20 * playerRating
-            else -> fromAcc
+        val anchor = when {
+            playerRating != null && playerRating > 0 -> playerRating.toDouble()
+            opponentRating != null && opponentRating > 0 -> opponentRating.toDouble()
+            else -> 1200.0
         }
-        return ((blended / 50.0).roundToInt() * 50).coerceIn(100, 3200)
-    }
-
-    private fun interpolate(x: Double): Double {
-        if (x <= anchors.first().first) return anchors.first().second
-        if (x >= anchors.last().first) return anchors.last().second
-        for (i in 1 until anchors.size) {
-            val (x0, y0) = anchors[i - 1]
-            val (x1, y1) = anchors[i]
-            if (x <= x1) return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+        val resultShift = when {
+            won -> WIN_BONUS
+            lost -> LOSS_PENALTY
+            else -> 0.0
         }
-        return anchors.last().second
+        val accShift = (accuracy - BASE_ACC_CENTER) * RATING_PER_ACC_POINT
+        val delta = (accShift + resultShift).coerceIn(-MAX_DELTA_FROM_ELO, MAX_DELTA_FROM_ELO)
+        val raw = anchor + delta
+        return ((raw / 50.0).roundToInt() * 50).coerceIn(MIN_RATING, MAX_RATING)
     }
 }
 

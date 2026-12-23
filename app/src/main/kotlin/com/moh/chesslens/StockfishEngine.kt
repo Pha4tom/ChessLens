@@ -73,24 +73,19 @@ class StockfishEngine(
         private const val STOCKFISH_DIR = "stockfish"
         private const val STOCKFISH_JS = "stockfish.js"
         private const val STOCKFISH_WASM = "stockfish.wasm"
-        private const val ENGINE_VERSION = "sf19-lite-v9"
+        private const val ENGINE_VERSION = "sf19-lite-v10"
+
+        // Fixed node budgets (not movetime) so results don't depend on device speed.
+        private const val FAST_NODES = 35_000
+        private const val DEEP_NODES = 120_000
 
         private const val FAST_DEPTH = 12
-        private const val FAST_MOVETIME_MS = 220L
-        private const val FAST_SM_MOVETIME_MS = 190L
         private const val FAST_MULTIPV = 3
 
         private const val DEEP_DEPTH_16 = 16
-        private const val DEEP_MOVETIME_16 = 650L
-        private const val DEEP_SM_MOVETIME_16 = 320L
-
         private const val DEEP_DEPTH_18 = 18
-        private const val DEEP_MOVETIME_18 = 950L
-        private const val DEEP_SM_MOVETIME_18 = 450L
 
         private const val VERIFY_DEPTH = 18
-        private const val VERIFY_MOVETIME = 1000L
-        private const val VERIFY_SM_MOVETIME = 500L
         private const val MAX_VERIFY_MOVES = 16
 
         private const val DEEP_MULTIPV = 2
@@ -441,7 +436,7 @@ class StockfishEngine(
     suspend fun analyzePosition(
         fen: String,
         depth: Int = FAST_DEPTH,
-        movetimeMs: Long = FAST_MOVETIME_MS,
+        nodes: Int = FAST_NODES,
         multiPv: Int = FAST_MULTIPV,
         modeTag: String = "fast",
         searchMove: String? = null,
@@ -449,7 +444,7 @@ class StockfishEngine(
     ): PositionEval = withContext(Dispatchers.IO) {
         val epd = OpeningBook.epd(fen)
         val effectiveMultiPv = if (searchMove != null) 1 else multiPv
-        val fullKey = "$ENGINE_VERSION|$modeTag|$epd|d$depth|t$movetimeMs|p$effectiveMultiPv|sm${searchMove ?: ""}"
+        val fullKey = "$ENGINE_VERSION|$modeTag|$epd|d$depth|n$nodes|p$effectiveMultiPv|sm${searchMove ?: ""}"
         fullEvalCache.get(fullKey)?.let { return@withContext it }
 
         if (searchMove == null) {
@@ -465,7 +460,7 @@ class StockfishEngine(
         }
 
         ensureInitialized().getOrThrow()
-        val result = runUciSearch(fen, depth, movetimeMs, effectiveMultiPv, searchMove, timeoutMs)
+        val result = runUciSearch(fen, depth, nodes, effectiveMultiPv, searchMove, timeoutMs)
         fullEvalCache.put(fullKey, result)
 
         if (searchMove == null) {
@@ -485,7 +480,7 @@ class StockfishEngine(
     private suspend fun runUciSearch(
         fen: String,
         depth: Int,
-        movetimeMs: Long,
+        nodes: Int,
         multiPv: Int,
         searchMove: String?,
         timeoutMs: Long
@@ -514,9 +509,9 @@ class StockfishEngine(
             }
             sendRawUci("position fen $fen")
             val goCmd = if (searchMove != null) {
-                "go depth $depth movetime $movetimeMs searchmoves $searchMove"
+                "go nodes $nodes searchmoves $searchMove"
             } else {
-                "go depth $depth movetime $movetimeMs"
+                "go nodes $nodes"
             }
             sendRawUci(goCmd)
         }
@@ -624,7 +619,7 @@ class StockfishEngine(
             val displayPly = minOf(idx + 1, steps.size)
             val sanLabel = steps.getOrNull(max(0, idx - 1))?.san ?: "start"
             onProgress(EngineAnalysisProgress(displayPly, steps.size, sanLabel))
-            fastEvals[idx] = analyzePosition(fen, FAST_DEPTH, FAST_MOVETIME_MS, FAST_MULTIPV, "fast")
+            fastEvals[idx] = analyzePosition(fen, FAST_DEPTH, FAST_NODES, FAST_MULTIPV, "fast")
         }
 
         for (i in steps.indices) {
@@ -633,7 +628,7 @@ class StockfishEngine(
             val playedInPv = before.lines.any { it.bestMoveUci.equals(steps[i].uci, ignoreCase = true) }
             if (!playedInPv) {
                 if (jobId != activeJobId) throw CancellationException("Cancelled")
-                val sm = analyzePosition(fens[i], FAST_DEPTH, FAST_SM_MOVETIME_MS, 1, "fast-sm", steps[i].uci)
+                val sm = analyzePosition(fens[i], FAST_DEPTH, FAST_NODES, 1, "fast-sm", steps[i].uci)
                 fastPlayedOverrides[i] = sm.lines.firstOrNull()
             }
         }
@@ -662,8 +657,6 @@ class StockfishEngine(
 
         if (depth > 13) {
             val deepDepth = if (depth >= 18) DEEP_DEPTH_18 else DEEP_DEPTH_16
-            val deepMovetime = if (depth >= 18) DEEP_MOVETIME_18 else DEEP_MOVETIME_16
-            val deepSmMovetime = if (depth >= 18) DEEP_SM_MOVETIME_18 else DEEP_SM_MOVETIME_16
             val modeTag = if (depth >= 18) "deep18" else "deep16"
 
             val scored = ArrayList<Pair<Int, Double>>()
@@ -690,7 +683,7 @@ class StockfishEngine(
                     min(fenIdx + 1, steps.size), steps.size,
                     "$stepLabel (deep ${count + 1}/${sortedDeep.size})"
                 ))
-                finalEvals[fenIdx] = analyzePosition(fens[fenIdx], deepDepth, deepMovetime, DEEP_MULTIPV, modeTag)
+                finalEvals[fenIdx] = analyzePosition(fens[fenIdx], deepDepth, DEEP_NODES, DEEP_MULTIPV, modeTag)
             }
 
             for (i in steps.indices) {
@@ -706,7 +699,7 @@ class StockfishEngine(
                 val playedInPv = deepBefore.lines.any { it.bestMoveUci.equals(step.uci, ignoreCase = true) }
                 if (!playedInPv) {
                     if (jobId != activeJobId) throw CancellationException("Cancelled")
-                    val sm = analyzePosition(fens[i], deepDepth, deepSmMovetime, 1, "$modeTag-sm", step.uci)
+                    val sm = analyzePosition(fens[i], deepDepth, DEEP_NODES, 1, "$modeTag-sm", step.uci)
                     deepPlayedOverrides[i] = sm.lines.firstOrNull()
                 }
             }
@@ -732,7 +725,7 @@ class StockfishEngine(
             val nearBoundary = abs(loss - 0.034) < 0.015 ||
                     abs(loss - 0.050) < 0.012 ||
                     abs(loss - 0.095) < 0.020 ||
-                    abs(loss - 0.200) < 0.030
+                    abs(loss - MoveClassifier.T_MISTAKE) < 0.030
             val tacticalOnlyMove = gap >= 0.035 && (loss in 0.015..0.25)
             val winDrop = epPv1 >= 0.70 && epPlayed < 0.55 && loss >= 0.15
             val playingBestButVolatile = playedLine == before.lines.firstOrNull() && gap >= 0.05 && epPv1 in 0.25..0.75
@@ -753,8 +746,8 @@ class StockfishEngine(
                 min(i + 1, steps.size), steps.size,
                 "${step.san} (verify ${count + 1}/${verifyIndices.size})"
             ))
-            val beforeV = analyzePosition(fens[i], VERIFY_DEPTH, VERIFY_MOVETIME, 1, "verify")
-            val playedV = analyzePosition(fens[i], VERIFY_DEPTH, VERIFY_SM_MOVETIME, 1, "verify-sm", step.uci)
+            val beforeV = analyzePosition(fens[i], VERIFY_DEPTH, DEEP_NODES, 1, "verify")
+            val playedV = analyzePosition(fens[i], VERIFY_DEPTH, DEEP_NODES, 1, "verify-sm", step.uci)
             if (beforeV.lines.isNotEmpty() && playedV.lines.isNotEmpty()) {
                 verifiedEvals[i] = beforeV
                 verifiedPlayedOverrides[i] = playedV.lines[0]
@@ -859,19 +852,19 @@ class StockfishEngine(
                 } else false
             } catch (_: Exception) { false }
 
-            val swungToDraw = prevOppEvalAfterMover != null && prevOppEvalAfterMover <= -150 && evalAfterMover >= -40
-            val swungToWin = prevOppEvalAfterMover != null && prevOppEvalAfterMover in -70..90 && evalAfterMover >= 185
+            val swungToDraw = prevOppEvalAfterMover != null && prevOppEvalAfterMover <= -200 && evalAfterMover >= -25
+            val swungToWin = prevOppEvalAfterMover != null && prevOppEvalAfterMover in -60..80 && evalAfterMover >= 220
             val epAfterMover = (epPv1 - lossClass).coerceIn(0.0, 1.0)
             val gap = if (epPv2 != null) max(0.0, epPv1 - epPv2) else 0.0
-            val onlyGoodMove = gap >= 0.12 && epPv1 < 0.92
-            val stillWinningFloor = 0.70
+            val onlyGoodMove = gap >= 0.18 && epPv1 < 0.88
+            val stillWinningFloor = 0.65
 
             val classification = when {
                 isBook -> MoveClassification.BOOK
                 mateAfterMover != null && mateAfterMover >= 0 -> MoveClassification.BEST
                 isForced -> MoveClassification.BEST
-                isBest && sacrificeConfirmed && epAfterMover >= 0.40 && epPv1 < 0.90 &&
-                    evalBeforeMover < 500 && step.legalCount > 1 -> MoveClassification.BRILLIANT
+                isBest && movedValue >= 3 && sacrificeConfirmed && epAfterMover >= 0.45 && epPv1 < 0.85 &&
+                    evalBeforeMover < 400 && step.legalCount > 1 -> MoveClassification.BRILLIANT
                 isBest && (onlyGoodMove || swungToDraw || swungToWin) -> MoveClassification.GREAT
                 isBest -> MoveClassification.BEST
                 else -> {
