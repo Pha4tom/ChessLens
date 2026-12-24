@@ -1,6 +1,7 @@
 # ChessLens
 
 Offline Android chess game review app built with Kotlin and Jetpack Compose. Pull games from Chess.com, Lichess, or pasted PGN; analyze them locally with Stockfish 19 lite WASM inside a headless WebView; and review moves on an interactive board with accuracy scores, Game Rating estimates, sound effects, eval graphs, and background batch analysis.
+(Ai has been used for math logic and estimating chess.com formulas)
 
 ## Features
 
