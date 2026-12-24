@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OpeningBook.load(this)
         enableEdgeToEdge()
         setContent {
             val darkColors = darkColorScheme(
@@ -145,7 +146,12 @@ private fun ChessLensApp() {
             var countedGames = 0
             var latestRating = 0
             val worstGames = mutableListOf<Pair<Int, String>>()
-
+            val clsTotals = mutableMapOf<MoveClassification, Int>()
+            val openingMap = mutableMapOf<String, MutableList<Pair<Double, Int>>>()
+            var bestGameAcc = 0.0
+            var bestGameLabel = ""
+            var peakGameRating = 0
+            
             for (id in ids) {
                 if (countedGames == 20) break
                 val g = db.getGameById(id) ?: continue
@@ -161,8 +167,36 @@ private fun ChessLensApp() {
                 val playerMoves = list.filter { (it.ply % 2 == 1) == isWhite && !it.isBookMove && !it.isForcedMove }
                 if (playerMoves.isEmpty()) continue
 
-                countedGames++
-                accSum += AccuracyCalculator.gameAccuracyForSide(list, isWhite)
+                                countedGames++
+                val gameAcc = AccuracyCalculator.gameAccuracyForSide(list, isWhite)
+                accSum += gameAcc
+
+                val allSideMoves = list.filter { (it.ply % 2 == 1) == isWhite }
+                allSideMoves.forEach { mv ->
+                    clsTotals[mv.classification] = (clsTotals[mv.classification] ?: 0) + 1
+                }
+                val gameLabel = "${g.white.ifBlank { "White" }} vs ${g.black.ifBlank { "Black" }}"
+                if (gameAcc > bestGameAcc) {
+                    bestGameAcc = gameAcc
+                    bestGameLabel = gameLabel
+                }
+                val estCounts = allSideMoves.groupingBy { it.classification }.eachCount()
+                val estGameRating = RatingEstimator.estimate(
+                    accuracy = gameAcc,
+                    counts = estCounts,
+                    won = (isWhite && g.result == GameResult.WHITE_WIN) || (!isWhite && g.result == GameResult.BLACK_WIN),
+                    lost = (isWhite && g.result == GameResult.BLACK_WIN) || (!isWhite && g.result == GameResult.WHITE_WIN),
+                    opponentRating = if (isWhite) g.blackRating else g.whiteRating,
+                    playerRating = if (isWhite) g.whiteRating else g.blackRating
+                )
+                if (estGameRating > peakGameRating) peakGameRating = estGameRating
+                val opName = OpeningBook.identifyOpening(list.map { it.san })?.name ?: "Unknown Opening"
+                val resCode = when {
+                    (isWhite && g.result == GameResult.WHITE_WIN) || (!isWhite && g.result == GameResult.BLACK_WIN) -> 1
+                    g.result == GameResult.DRAW -> 0
+                    else -> -1
+                }
+                openingMap.getOrPut(opName) { mutableListOf() }.add(gameAcc to resCode)
 
                 val rating = if (isWhite) g.whiteRating else g.blackRating
                 if (latestRating == 0 && rating != null && rating > 0) latestRating = rating
@@ -205,8 +239,8 @@ private fun ChessLensApp() {
                     if (won) convertedGames++
                 }
             }
-
-            if (countedGames == 0) {
+            
+                   if (countedGames == 0) {
                 insightsSummary = InsightsSummary()
                 return@launch
             }
@@ -243,6 +277,20 @@ private fun ChessLensApp() {
                 if (misses > 0) add("4. Drill 15 min tactics to spot missed wins ($misses misses)")
             }
 
+            val topOpenings = openingMap.entries
+                .sortedByDescending { it.value.size }
+                .take(5)
+                .map { (name, entries) ->
+                    OpeningStat(
+                        name = name,
+                        games = entries.size,
+                        wins = entries.count { it.second == 1 },
+                        draws = entries.count { it.second == 0 },
+                        losses = entries.count { it.second == -1 },
+                        avgAccuracy = entries.map { it.first }.average()
+                    )
+                }
+
             insightsSummary = InsightsSummary(
                 currentRating = currentRating,
                 targetRating = targetRating,
@@ -255,10 +303,19 @@ private fun ChessLensApp() {
                 biggestLeakSubtitle = "$blunders blunders, $mistakes mistakes, and $misses misses across your moves.",
                 reportRows = rows,
                 dailyPlan = plan,
-                mistakeCount = blunders + mistakes + misses
+                mistakeCount = blunders + mistakes + misses,
+                classificationTotals = clsTotals,
+                topOpenings = topOpenings,
+                bestGameAcc = bestGameAcc,
+                bestGameLabel = bestGameLabel,
+                peakGameRating = peakGameRating
             )
+
+
+                
+            }
         }
-    }
+    
 
     LaunchedEffect(currentTab) {
         if (currentTab == BottomTab.INSIGHTS) refreshInsights()
@@ -372,11 +429,12 @@ private fun ChessLensApp() {
             moveCount = blackMoves.size, classificationCounts = blackCounts,
             evalGraph = EvalGraphUtils.toWhitePerspective(list), moveAnalyses = list
         )
-        if (analyzed.isNotEmpty()) recomputeInsights()
+        if (analyzed.isNotEmpty()) refreshInsights()
     }
 
     fun openGameForReview(game: ChessGame) {
-        if (AnalysisManager.state.value.isAnalyzing) {
+        // Opening a game must not kill a batch run (gameId 0).
+        if (AnalysisManager.state.value.isAnalyzing && AnalysisManager.state.value.gameId != 0L) {
             AnalysisManager.cancel()
         }
         selectedGame = game
@@ -420,6 +478,11 @@ private fun ChessLensApp() {
             refreshSummaries()
             if (analysisState.lastGameId == selectedGame.id) {
                 applyAnalyses(selectedGame, analysisState.lastResults)
+                analysisStatus = analysisState.status
+            } else if (analysisState.lastGameId == 0L) {
+                // A batch finished: load the open game's new review, if it has one.
+                val saved = db.getMoveAnalyses(selectedGame.id)
+                if (saved.isNotEmpty()) applyAnalyses(selectedGame, saved)
                 analysisStatus = analysisState.status
             }
         }
@@ -533,6 +596,7 @@ private fun ChessLensApp() {
                     whiteReport = whiteReport,
                     blackReport = blackReport,
                     isAnalyzing = isAnalyzing,
+                    analyzingPly = if (analysisState.gameId == selectedGame.id) analysisState.currentPly else 0,
                     analysisStatus = analysisStatus,
                     analysisProgress = analysisProgress,
                     onRunStockfish = { depth -> runStockfishAnalysis(depth) },
@@ -542,7 +606,20 @@ private fun ChessLensApp() {
                 BottomTab.INSIGHTS -> InsightsScreen(
                     summary = insightsSummary,
                     onRefresh = { refreshInsights() },
-                    onOpenGames = { currentTab = BottomTab.GAMES }
+                    onOpenGames = { currentTab = BottomTab.GAMES },
+                    isAnalyzing = isAnalyzing,
+                    analysisStatus = analysisStatus,
+                    analysisProgress = analysisProgress,
+                    onReviewAll = {
+                        AnalysisManager.startBatchAnalysis(
+                            context = context, games = games, depth = 13,
+                            onGameFinished = {
+                                refreshSummaries()
+                                refreshInsights()
+                            }
+                        )
+                    },
+                    onCancelBatch = { AnalysisManager.cancel() }
                 )
             }
         }

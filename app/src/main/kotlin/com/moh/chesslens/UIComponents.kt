@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -683,6 +684,8 @@ fun ChessBoard(
     bestMoveUci: String? = null,
     classification: MoveClassification? = null,
     flipped: Boolean = false,
+    selectedSquare: String? = null,
+    onSquareClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val boardMatrix = remember(fen) { parseFenToBoard(fen) }
@@ -754,7 +757,15 @@ fun ChessBoard(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .background(squareColor),
+                                .background(squareColor)
+                                .then(
+                                    if (onSquareClick != null) Modifier.clickable { onSquareClick(squareName) }
+                                    else Modifier
+                                )
+                                .then(
+                                    if (selectedSquare == squareName) Modifier.border(3.dp, ChessLensTheme.Gold)
+                                    else Modifier
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             val piece = boardMatrix[actualRow][actualCol]

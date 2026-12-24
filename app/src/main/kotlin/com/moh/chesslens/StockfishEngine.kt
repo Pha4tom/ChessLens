@@ -443,7 +443,7 @@ class StockfishEngine(
         searchMove: String? = null,
         timeoutMs: Long = HARD_TIMEOUT_MS
     ): PositionEval = withContext(Dispatchers.IO) {
-        val epd = OpeningBook.epd(fen)
+        val epd = fen.split(" ").take(4).joinToString(" ")
         val effectiveMultiPv = if (searchMove != null) 1 else multiPv
         val fullKey = "$ENGINE_VERSION|$modeTag|$epd|d$depth|n$nodes|p$effectiveMultiPv|sm${searchMove ?: ""}"
         fullEvalCache.get(fullKey)?.let { return@withContext it }
@@ -590,7 +590,7 @@ class StockfishEngine(
             val isForced = step.legalCount <= 1
             preForcedFlags[i] = isForced
             val isBook = if (inBookPre) {
-                val hit = OpeningBook.isBookPosition(step.fenAfter)
+                val hit = OpeningBook.isBookPrefix(sanMoves, step.ply)
                 if (!hit) inBookPre = false
                 hit
             } else false
@@ -857,7 +857,7 @@ class StockfishEngine(
             val swungToWin = prevOppEvalAfterMover != null && prevOppEvalAfterMover in -60..80 && evalAfterMover >= 220
             val epAfterMover = (epPv1 - lossClass).coerceIn(0.0, 1.0)
             val gap = if (epPv2 != null) max(0.0, epPv1 - epPv2) else 0.0
-            val onlyGoodMove = gap >= 0.18 && epPv1 < 0.88
+            val onlyGoodMove = gap >= 0.15 && epPv1 < 0.90
             val stillWinningFloor = 0.65
 
             val classification = when {
@@ -874,7 +874,8 @@ class StockfishEngine(
                     val winDropMiss = epPv1 >= 0.70 && epPlayed < 0.55 && lossClass >= 0.12
                     when {
                         missedMate || failedToPunish || winDropMiss -> MoveClassification.MISS
-                        lossClass in MoveClassifier.T_GOOD..MoveClassifier.T_INACCURACY && sacrificeConfirmed && evalAfterMover >= -80 -> MoveClassification.TRICKY
+                                                lossClass in MoveClassifier.T_GOOD..MoveClassifier.T_INACCURACY && sacrificeConfirmed && evalAfterMover >= 50 && epPv1 < 0.80 -> MoveClassification.TRICKY
+
                         lossClass <= MoveClassifier.T_EXCELLENT -> MoveClassification.EXCELLENT
                         lossClass <= MoveClassifier.T_GOOD -> MoveClassification.GOOD
                         lossClass <= MoveClassifier.T_INACCURACY -> MoveClassification.INACCURACY
